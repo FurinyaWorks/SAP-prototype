@@ -243,14 +243,15 @@ export const DESIGN_METRICS = {
     bottomLeftReroll: { nx: 0.018, ny: 0.848, nw: 0.215, nh: 0.126, anchor: 'top_left' as AnchorType },
     bottomCenterContextZone: { nx: 0.5, ny: 0.911, nw: 0.44, nh: 0.118, anchor: 'center' as AnchorType },
     bottomRightEndTurn: { nx: 0.73, ny: 0.848, nw: 0.252, nh: 0.126, anchor: 'top_left' as AnchorType },
-    /** Dynamic single-card detail tooltip: anchors above selected target with auto flip (left/right/below) & 1280x720 safe clamp, hides during drag */
+    /** Single fixed upper-right detail panel matching Steam SAP: enlarged for accessible readability, shared across all 13 slots, never moves, hides during drag */
     skillDetailCard: {
-      anchorStrategy: 'dynamic_above_with_fallback' as const,
-      widthPx: 384,
-      heightPx: 124,
-      gapPx: 14,
-      safeBoundsPx: { left: 16, top: 86, right: 1264, bottom: 598 },
+      anchorStrategy: 'fixed_upper_right_panel' as const,
+      leftPx: 864,
+      topPx: 196,
+      widthPx: 400,
+      heightPx: 212,
       hideDuringDrag: true,
+      hoverPreviewPreservesSelection: true,
     },
   },
   battle: {
@@ -410,18 +411,12 @@ export interface BoxRectPx {
   bottom: number;
 }
 
-export type TooltipPlacementSide = 'above' | 'left' | 'right' | 'below';
-
-export interface ShopTooltipPlacement {
-  side: TooltipPlacementSide;
-  leftPx: number;
-  topPx: number;
-  widthPx: number;
-  heightPx: number;
-  rect: BoxRectPx;
-  clampedX: boolean;
-  clampedY: boolean;
-}
+export type ShopDetailTarget =
+  | { kind: 'none' }
+  | { kind: 'team'; index: number }
+  | { kind: 'shop_pet'; index: number }
+  | { kind: 'shop_food'; index: number }
+  | { kind: 'reward' };
 
 /** Authoritative Top-Left & Top-Right Shop HUD exclusion rects in 1280x720 logical pixels. */
 export const SHOP_TOP_HUD_EXCLUSION_RECTS: readonly BoxRectPx[] = [
@@ -433,127 +428,20 @@ export function rectsOverlap(a: BoxRectPx, b: BoxRectPx): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 
-function overlapArea(a: BoxRectPx, b: BoxRectPx): number {
-  const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
-  const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-  return ox * oy;
-}
-
 /**
- * Computes dynamic anchored placement for the single reusable Shop detail card (ShopFront/Tooltip + 44-layer PreviewPortrait).
- * - Defaults directly above targetRect.
- * - Automatically nudges or flips (left / right / below / cleared above) when space is insufficient or blocked by HUD / valid clickable hotzones.
- * - Always clamps inside 1280x720 safeBoundsPx.
+ * Resolves which item is shown in the single fixed upper-right Shop detail panel:
+ * - Always hides during pet/food drag.
+ * - Hover previews temporarily without mutating selection.
+ * - Leaving hover or finishing drag cleanly restores selection (or hides if none).
  */
-export function computeShopTooltipPlacement(
-  targetRect: BoxRectPx,
-  avoidRects: readonly BoxRectPx[] = []
-): ShopTooltipPlacement {
-  const cfg = DESIGN_METRICS.shop.skillDetailCard;
-  const w = cfg.widthPx;
-  const h = cfg.heightPx;
-  const gap = cfg.gapPx;
-  const safe = cfg.safeBoundsPx;
-
-  const blockers: BoxRectPx[] = [targetRect, ...SHOP_TOP_HUD_EXCLUSION_RECTS, ...avoidRects];
-  const targetCx = (targetRect.left + targetRect.right) / 2;
-  const targetCy = (targetRect.top + targetRect.bottom) / 2;
-
-  const clampX = (rawLeft: number) => {
-    const clamped = Math.max(safe.left, Math.min(safe.right - w, rawLeft));
-    return { value: clamped, clamped: Math.abs(clamped - rawLeft) > 0.01 };
-  };
-  const clampY = (rawTop: number) => {
-    const clamped = Math.max(safe.top, Math.min(safe.bottom - h, rawTop));
-    return { value: clamped, clamped: Math.abs(clamped - rawTop) > 0.01 };
-  };
-
-  const makePlacement = (side: TooltipPlacementSide, rawLeft: number, rawTop: number): ShopTooltipPlacement => {
-    const x = clampX(rawLeft);
-    const y = clampY(rawTop);
-    return {
-      side,
-      leftPx: Number(x.value.toFixed(2)),
-      topPx: Number(y.value.toFixed(2)),
-      widthPx: w,
-      heightPx: h,
-      rect: { left: x.value, top: y.value, right: x.value + w, bottom: y.value + h },
-      clampedX: x.clamped,
-      clampedY: y.clamped,
-    };
-  };
-
-  const isClear = (p: ShopTooltipPlacement) => blockers.every((b) => !rectsOverlap(p.rect, b));
-
-  // 1. Default: directly above target
-  const aboveRawTop = targetRect.top - gap - h;
-  if (aboveRawTop >= safe.top) {
-    const aboveCentered = makePlacement('above', targetCx - w / 2, aboveRawTop);
-    if (isClear(aboveCentered)) return aboveCentered;
-
-    // If centered-above only collides with a side blocker (e.g. shop food adjacent to team slot 4), nudge horizontally clear while staying above
-    const hitBlockers = blockers.filter((b) => rectsOverlap(aboveCentered.rect, b));
-    for (const hb of hitBlockers) {
-      const nudgedRight = makePlacement('above', hb.right + 12, aboveRawTop);
-      if (isClear(nudgedRight)) return nudgedRight;
-      const nudgedLeft = makePlacement('above', hb.left - 12 - w, aboveRawTop);
-      if (isClear(nudgedLeft)) return nudgedLeft;
-    }
-  }
-
-  // 2. Flip left
-  const leftRawLeft = targetRect.left - gap - w;
-  if (leftRawLeft >= safe.left) {
-    const leftCandidate = makePlacement('left', leftRawLeft, targetCy - h / 2);
-    if (isClear(leftCandidate)) return leftCandidate;
-  }
-
-  // 3. Flip right
-  const rightRawLeft = targetRect.right + gap;
-  if (rightRawLeft + w <= safe.right) {
-    const rightCandidate = makePlacement('right', rightRawLeft, targetCy - h / 2);
-    if (isClear(rightCandidate)) return rightCandidate;
-  }
-
-  // 4. Flip below
-  const belowRawTop = targetRect.bottom + gap;
-  if (belowRawTop + h <= safe.bottom) {
-    const belowCandidate = makePlacement('below', targetCx - w / 2, belowRawTop);
-    if (isClear(belowCandidate)) return belowCandidate;
-  }
-
-  // 5. Cleared-above fallback (e.g., lower-road shop pet lifts cleanly above upper-road clickable team slots, staying above target X)
-  if (aboveRawTop >= safe.top) {
-    const initialAbove = makePlacement('above', targetCx - w / 2, aboveRawTop);
-    const hitBlockers = blockers.filter((b) => rectsOverlap(initialAbove.rect, b));
-    if (hitBlockers.length > 0) {
-      const minBlockerTop = Math.min(...hitBlockers.map((b) => b.top));
-      const clearedTop = minBlockerTop - gap - h;
-      if (clearedTop >= safe.top) {
-        const clearedAbove = makePlacement('above', targetCx - w / 2, clearedTop);
-        if (isClear(clearedAbove)) return clearedAbove;
-      }
-    }
-  }
-
-  // 6. Final clamped fallback with minimum blocker overlap (never overlaps target if avoidable)
-  const fallbackPool: ShopTooltipPlacement[] = [
-    makePlacement('above', targetCx - w / 2, targetRect.top - gap - h),
-    makePlacement('right', targetRect.right + gap, targetCy - h / 2),
-    makePlacement('left', targetRect.left - gap - w, targetCy - h / 2),
-    makePlacement('below', targetCx - w / 2, targetRect.bottom + gap),
-  ];
-
-  fallbackPool.sort((a, b) => {
-    const aTargetHit = overlapArea(a.rect, targetRect) > 0 ? 1 : 0;
-    const bTargetHit = overlapArea(b.rect, targetRect) > 0 ? 1 : 0;
-    if (aTargetHit !== bTargetHit) return aTargetHit - bTargetHit;
-    const aArea = blockers.reduce((acc, blk) => acc + overlapArea(a.rect, blk), 0);
-    const bArea = blockers.reduce((acc, blk) => acc + overlapArea(b.rect, blk), 0);
-    return aArea - bArea;
-  });
-
-  return fallbackPool[0];
+export function resolveShopDetailTarget(
+  selection: ShopDetailTarget,
+  hoveredTarget: ShopDetailTarget,
+  isDragging: boolean
+): ShopDetailTarget {
+  if (isDragging) return { kind: 'none' };
+  if (hoveredTarget.kind !== 'none') return hoveredTarget;
+  return selection;
 }
 
 /**
@@ -728,7 +616,7 @@ export const PRODUCTION_PRESERVATION_CHECKLIST: ProductionPreservationItem[] = [
     mustPreserve:
       '复用生产已有 ShopFront/Tooltip、tip.preview、独立 44 层 PreviewPortrait 及图鉴预览共享能力；保留动态技能数值、触发语义、装备效果、召唤实体、特殊动物技能与实际价格，严禁将原型固定文案写死为生产业务数据。',
     prototypeScope:
-      '全局唯一 1 套单卡详情容器动态贴身锚定在目标正上方（空间不足或遇避让区自动就近翻转左/右/下并在 1280×720 安全区内 Clamp），开始拖拽投喂或换位时立即隐藏，不遮挡 HUD、目标本体与合法点击热区。',
+      '全局唯一 1 套固定详情卡（上排阵容右侧固定槽位 left=864, top=196, width=400, height=212，放大字号提升无障碍可读性），全部 13 个商店槽位共用固定位置仅更新内容、绝不跳位；独立 hoveredTarget 悬停预览不改写 selection，拖拽期间立即隐藏且不遮挡 HUD、阵容与商店可交互热区。',
   },
   {
     id: 'battle_5key_and_restore',
@@ -859,7 +747,7 @@ export function buildNativeBudgetLedger(opts: {
 export const MIGRATION_BOUNDARY = {
   PRODUCT_TARGET: [
     '主菜单（单人竞技场 + 本地八席吃鸡 + 图鉴 + 极简设置 + 退出游戏次级入口，去千星奇域后缀）',
-    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、右上角直达返回大厅图标+确认弹窗、去矩形选中框、单卡详情动态贴身锚定（自动翻转+安全区Clamp+拖拽隐藏）与底部中央上下文操作区',
+    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、右上角直达返回大厅图标+确认弹窗、去矩形选中框、上排阵容右侧固定单卡详情区（13槽共用固定位+悬停不改写选中+拖拽隐藏）与底部中央上下文操作区',
     '商店单体投喂瞄准完整保留（单击保持选中点击投喂/直接拖拽投喂，单体食物底部仅留冻结/解冻，5白圆十字准星+10抛物线圆点磁吸变深/1.14x缩放，全队/随机自动食物不显示，15跨页复用节点零重复建池）',
     'Flow & States 首次出战队伍命名（3前缀×3后缀两列三行共6选项9组合，保留生产确定性抽取、稳定ID与确认流程）',
     '原版五键战斗控制栏视觉方向 + 右上角精简菜单（仅重播战斗与返回大厅，打开退出确认自动暂停并在取消后恢复原播放态）+ B 组战斗冲击力曲线 + 下层径向光晕 SkillGlow1/2(≤2并发) + 真实模式双侧 HUD',
@@ -1011,12 +899,20 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
         bottomCenterContextZone: { ...toNativeRect(DESIGN_METRICS.shop.bottomCenterContextZone.nx, DESIGN_METRICS.shop.bottomCenterContextZone.ny, DESIGN_METRICS.shop.bottomCenterContextZone.nw, DESIGN_METRICS.shop.bottomCenterContextZone.nh, 'center'), zIndex: 20, hitbox: 'contextual_buttons' },
         bottomRightEndTurn: { ...toNativeRect(DESIGN_METRICS.shop.bottomRightEndTurn.nx, DESIGN_METRICS.shop.bottomRightEndTurn.ny, DESIGN_METRICS.shop.bottomRightEndTurn.nw, DESIGN_METRICS.shop.bottomRightEndTurn.nh, 'top_left'), zIndex: 20, hitbox: 'full_rect' },
         skillDetailCard: {
+          ...toNativeRect(
+            DESIGN_METRICS.shop.skillDetailCard.leftPx / LOGICAL_CANVAS.width,
+            DESIGN_METRICS.shop.skillDetailCard.topPx / LOGICAL_CANVAS.height,
+            DESIGN_METRICS.shop.skillDetailCard.widthPx / LOGICAL_CANVAS.width,
+            DESIGN_METRICS.shop.skillDetailCard.heightPx / LOGICAL_CANVAS.height,
+            'top_left'
+          ),
           anchorStrategy: DESIGN_METRICS.shop.skillDetailCard.anchorStrategy,
+          leftPx: DESIGN_METRICS.shop.skillDetailCard.leftPx,
+          topPx: DESIGN_METRICS.shop.skillDetailCard.topPx,
           widthPx: DESIGN_METRICS.shop.skillDetailCard.widthPx,
           heightPx: DESIGN_METRICS.shop.skillDetailCard.heightPx,
-          gapPx: DESIGN_METRICS.shop.skillDetailCard.gapPx,
-          safeBoundsPx: DESIGN_METRICS.shop.skillDetailCard.safeBoundsPx,
           hideDuringDrag: DESIGN_METRICS.shop.skillDetailCard.hideDuringDrag,
+          hoverPreviewPreservesSelection: DESIGN_METRICS.shop.skillDetailCard.hoverPreviewPreservesSelection,
           zIndex: 25,
           hitbox: 'pointer_events_none',
         },

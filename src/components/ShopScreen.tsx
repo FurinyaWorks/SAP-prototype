@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Crown, Home, Settings, Snowflake, Sparkles, Trophy } from 'lucide-react';
 import { ANIMAL_CATALOG, EQUIP_CATALOG, FOOD_CATALOG, formatAnimalSkillDesc } from '../data/animals';
 import {
-  BoxRectPx,
-  computeShopTooltipPlacement,
   DESIGN_METRICS,
   GameModeId,
   LOGICAL_CANVAS,
   PreviewMode,
+  resolveShopDetailTarget,
+  ShopDetailTarget,
   VisualScaleConfig,
 } from '../spec/goldenSpec';
 import {
@@ -29,12 +29,7 @@ import { SettingsModal } from './SettingsModal';
 import { TeamNameModal } from './TeamNameModal';
 import { sfx } from '../audio/sfx';
 
-type SelectionTarget =
-  | { kind: 'none' }
-  | { kind: 'team'; index: number }
-  | { kind: 'shop_pet'; index: number }
-  | { kind: 'shop_food'; index: number }
-  | { kind: 'reward' };
+type SelectionTarget = ShopDetailTarget;
 
 type DragPayload =
   | { kind: 'team'; index: number }
@@ -112,6 +107,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [selection, setSelection] = useState<SelectionTarget>({ kind: 'none' });
+  const [hoveredTarget, setHoveredTarget] = useState<SelectionTarget>({ kind: 'none' });
   const [dragPayload, setDragPayload] = useState<DragPayload | null>(null);
   const [dragOverTeamIdx, setDragOverTeamIdx] = useState<number | null>(null);
   const [foodDrag, setFoodDrag] = useState<FoodDragState | null>(null);
@@ -130,6 +126,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     setHoverTeamIdxForAim(null);
     setDragPayload(null);
     setDragOverTeamIdx(null);
+    setHoveredTarget({ kind: 'none' });
   }, []);
 
   // Clean up aiming feedback on modal open or unmount/page transition
@@ -241,6 +238,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         handleCancel();
+        setHoveredTarget({ kind: 'none' });
         setSelection({ kind: 'none' });
       }
     };
@@ -475,51 +473,30 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 
   const isDraggingAnything = dragPayload !== null || Boolean(foodDrag?.isDragging);
 
-  const tooltipPlacement = (() => {
-    if (isDraggingAnything || selection.kind === 'none') return null;
-
-    const makeTeamRect = (idx: number): BoxRectPx => {
-      const cx = metrics.teamSlotsX[idx] * LOGICAL_CANVAS.width;
-      const cy = metrics.teamSlotsY * LOGICAL_CANVAS.height;
-      return { left: cx - petPx / 2, top: cy - petPx / 2 - 24, right: cx + petPx / 2, bottom: cy + petPx / 2 + 12 };
-    };
-    const makeShopPetRect = (idx: number): BoxRectPx => {
-      const cx = metrics.shopPetSlotsX[idx] * LOGICAL_CANVAS.width;
-      const cy = metrics.shopRowY * LOGICAL_CANVAS.height;
-      return { left: cx - petPx / 2, top: cy - petPx / 2 - 20, right: cx + petPx / 2, bottom: cy + petPx / 2 + 12 };
-    };
-    const makeShopFoodRect = (idx: number): BoxRectPx => {
-      const cx = metrics.shopFoodSlotsX[idx] * LOGICAL_CANVAS.width;
-      const cy = metrics.shopRowY * LOGICAL_CANVAS.height;
-      return { left: cx - foodPx / 2, top: cy - foodPx / 2 - 20, right: cx + foodPx / 2, bottom: cy + foodPx / 2 + 4 };
-    };
-    const makeRewardRect = (): BoxRectPx => {
-      const cx = metrics.shopRewardSlotX * LOGICAL_CANVAS.width;
-      const cy = metrics.shopRowY * LOGICAL_CANVAS.height;
-      return { left: cx - petPx / 2, top: cy - petPx / 2 - 24, right: cx + petPx / 2, bottom: cy + petPx / 2 + 12 };
-    };
-
-    const allTeamRects = metrics.teamSlotsX.map((_, i) => makeTeamRect(i));
-    const allShopRects: BoxRectPx[] = [
-      ...metrics.shopPetSlotsX.map((_, i) => makeShopPetRect(i)),
-      ...metrics.shopFoodSlotsX.map((_, i) => makeShopFoodRect(i)),
-      ...(shopState.rewardSlot ? [makeRewardRect()] : []),
-    ];
-
-    let targetRect: BoxRectPx | null = null;
-    if (selection.kind === 'team' && selectedTeamPet) {
-      targetRect = makeTeamRect(selection.index);
-    } else if (selection.kind === 'shop_pet' && selectedShopPet) {
-      targetRect = makeShopPetRect(selection.index);
-    } else if (selection.kind === 'shop_food' && selectedShopFood) {
-      targetRect = makeShopFoodRect(selection.index);
-    } else if (selection.kind === 'reward' && selectedReward) {
-      targetRect = makeRewardRect();
+  // Ignore stale hover references if a hovered slot became empty after buy/sell/claim
+  const effectiveHoveredTarget: SelectionTarget = (() => {
+    if (hoveredTarget.kind === 'team') {
+      return shopState.team[hoveredTarget.index] ? hoveredTarget : { kind: 'none' };
     }
-
-    if (!targetRect) return null;
-    return computeShopTooltipPlacement(targetRect, [...allTeamRects, ...allShopRects]);
+    if (hoveredTarget.kind === 'shop_pet') {
+      return shopState.shopPets[hoveredTarget.index] ? hoveredTarget : { kind: 'none' };
+    }
+    if (hoveredTarget.kind === 'shop_food') {
+      return shopState.shopFoods[hoveredTarget.index] ? hoveredTarget : { kind: 'none' };
+    }
+    if (hoveredTarget.kind === 'reward') {
+      return shopState.rewardSlot ? hoveredTarget : { kind: 'none' };
+    }
+    return { kind: 'none' };
   })();
+
+  const detailTarget = resolveShopDetailTarget(selection, effectiveHoveredTarget, isDraggingAnything);
+  const detailTeamPet = detailTarget.kind === 'team' ? shopState.team[detailTarget.index] : null;
+  const detailShopPet = detailTarget.kind === 'shop_pet' ? shopState.shopPets[detailTarget.index] : null;
+  const detailShopFood = detailTarget.kind === 'shop_food' ? shopState.shopFoods[detailTarget.index] : null;
+  const detailReward = detailTarget.kind === 'reward' ? shopState.rewardSlot : null;
+  const detailCardCfg = metrics.skillDetailCard;
+  const showDetailCard = Boolean(detailTeamPet || detailShopPet || detailShopFood || detailReward);
 
   return (
     <div
@@ -638,143 +615,180 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       </div>
 
-      {/* DYNAMIC ANCHORED SINGLE-CARD SKILL DETAIL TOOLTIP (reuses single ShopFront/Tooltip + 44-layer PreviewPortrait; hides during drag) */}
-      {tooltipPlacement && (selectedTeamPet || selectedShopPet || selectedShopFood || selectedReward) && (
+      {/* SINGLE FIXED UPPER-RIGHT SKILL DETAIL PANEL (Steam SAP layout: enlarged 400x212 for accessible readability, shared across all 13 slots, never moves, hides during drag) */}
+      {showDetailCard && (
         <div
           data-testid="shop-skill-detail-card"
-          data-tooltip-side={tooltipPlacement.side}
-          className={`sap-cream-panel animate-sap-pop pointer-events-none absolute z-30 flex items-center gap-3 rounded-[20px] border-[3.5px] border-[#111111] px-3.5 py-2 ${
+          data-anchor-strategy={detailCardCfg.anchorStrategy}
+          data-detail-source={effectiveHoveredTarget.kind !== 'none' ? 'hover' : 'selection'}
+          role="region"
+          aria-live="polite"
+          aria-label="详情预览"
+          className={`sap-cream-panel pointer-events-none absolute z-[25] flex flex-col justify-between gap-2 rounded-[22px] border-[3.5px] border-[#111111] px-3.5 py-3 ${
             isNative ? 'shadow-[0_6px_0_rgba(17,17,17,0.22)]' : 'shadow-[0_0_0_3px_#FFFFFF,0_7px_0_rgba(17,17,17,0.22)]'
           }`}
           style={{
-            left: `${(tooltipPlacement.leftPx / LOGICAL_CANVAS.width) * 100}%`,
-            top: `${(tooltipPlacement.topPx / LOGICAL_CANVAS.height) * 100}%`,
-            width: `${(tooltipPlacement.widthPx / LOGICAL_CANVAS.width) * 100}%`,
-            height: `${(tooltipPlacement.heightPx / LOGICAL_CANVAS.height) * 100}%`,
+            left: `${(detailCardCfg.leftPx / LOGICAL_CANVAS.width) * 100}%`,
+            top: `${(detailCardCfg.topPx / LOGICAL_CANVAS.height) * 100}%`,
+            width: `${(detailCardCfg.widthPx / LOGICAL_CANVAS.width) * 100}%`,
+            height: `${(detailCardCfg.heightPx / LOGICAL_CANVAS.height) * 100}%`,
           }}
         >
-          {/* Portrait Preview Slot (production reuses 44-layer PreviewPortrait / ShopFront Tooltip) */}
-          <div className="relative flex h-[84px] w-[84px] shrink-0 items-center justify-center rounded-2xl border-[2.5px] border-[#111111] bg-[#EFE3C6]">
-            {selectedTeamPet && (
-              <>
-                <PetSprite species={selectedTeamPet.species} facing="right" size={72} previewMode={previewMode} />
-                <span className="absolute -bottom-2 -right-2 rounded-md border-2 border-[#111111] bg-[#FFD34E] px-1.5 py-0.5 text-[10px] font-black text-[#26170B] tabular-nums">
-                  Lvl {selectedTeamPet.level}
-                </span>
-              </>
-            )}
-            {selectedShopPet && (
-              <>
-                <PetSprite species={selectedShopPet.species} facing="right" size={72} previewMode={previewMode} />
-                <div className="absolute -left-2 -top-2">
-                  <TierDie tier={selectedShopPet.tier} scale={0.74} previewMode={previewMode} />
-                </div>
-              </>
-            )}
-            {selectedReward && (
-              <>
-                <PetSprite species={selectedReward.species} facing="right" size={72} previewMode={previewMode} />
-                <div className="absolute -left-2 -top-2">
-                  <TierDie tier={selectedReward.tier} scale={0.74} previewMode={previewMode} />
-                </div>
-              </>
-            )}
-            {selectedShopFood && (
-              <>
-                <FoodSprite foodId={selectedShopFood.foodId} size={68} previewMode={previewMode} />
-                <div className="absolute -left-2 -top-2">
-                  <TierDie tier={selectedShopFood.tier} scale={0.74} previewMode={previewMode} />
-                </div>
-              </>
-            )}
+          {/* Top Tier: Portrait + High-Contrast Name, Trigger Tag & Stats/Price */}
+          <div className="flex items-center gap-3">
+            {/* Portrait Preview Slot (production reuses 44-layer PreviewPortrait / ShopFront Tooltip) */}
+            <div className="relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-2xl border-[2.5px] border-[#111111] bg-[#EFE3C6]">
+              {detailTeamPet && (
+                <>
+                  <PetSprite species={detailTeamPet.species} facing="right" size={62} previewMode={previewMode} />
+                  <span className="absolute -bottom-2 -right-2 rounded-md border-2 border-[#111111] bg-[#FFD34E] px-1.5 py-0.5 text-[11px] font-black text-[#26170B] tabular-nums">
+                    Lvl {detailTeamPet.level}
+                  </span>
+                </>
+              )}
+              {detailShopPet && (
+                <>
+                  <PetSprite species={detailShopPet.species} facing="right" size={62} previewMode={previewMode} />
+                  <div className="absolute -left-2 -top-2">
+                    <TierDie tier={detailShopPet.tier} scale={0.74} previewMode={previewMode} />
+                  </div>
+                </>
+              )}
+              {detailReward && (
+                <>
+                  <PetSprite species={detailReward.species} facing="right" size={62} previewMode={previewMode} />
+                  <div className="absolute -left-2 -top-2">
+                    <TierDie tier={detailReward.tier} scale={0.74} previewMode={previewMode} />
+                  </div>
+                </>
+              )}
+              {detailShopFood && (
+                <>
+                  <FoodSprite foodId={detailShopFood.foodId} size={58} previewMode={previewMode} />
+                  <div className="absolute -left-2 -top-2">
+                    <TierDie tier={detailShopFood.tier} scale={0.74} previewMode={previewMode} />
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5">
+              {detailTeamPet && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[21px] font-black leading-none text-[#1A1007] whitespace-nowrap">
+                      {ANIMAL_CATALOG[detailTeamPet.species].name}
+                    </span>
+                    <span className="rounded-lg border-[1.5px] border-[#C78520] bg-[#FFE7AE] px-2 py-0.5 text-[12.5px] font-black leading-tight text-[#6E3400] whitespace-nowrap">
+                      {ANIMAL_CATALOG[detailTeamPet.species].abilityTag}
+                    </span>
+                  </div>
+                  <div className="text-[14.5px] font-extrabold leading-tight text-[#3E2B18] tabular-nums">
+                    攻 {detailTeamPet.atk} / 血 {detailTeamPet.hp} · 售价 +{detailTeamPet.level} 金币
+                  </div>
+                </>
+              )}
+
+              {(detailShopPet || detailReward) && (() => {
+                const item = detailShopPet ?? detailReward!;
+                const meta = ANIMAL_CATALOG[item.species];
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[21px] font-black leading-none text-[#1A1007] whitespace-nowrap">
+                        {meta.name}
+                      </span>
+                      <span className="rounded-lg border-[1.5px] border-[#C78520] bg-[#FFE7AE] px-2 py-0.5 text-[12.5px] font-black leading-tight text-[#6E3400] whitespace-nowrap">
+                        {meta.abilityTag}
+                      </span>
+                    </div>
+                    <div className="text-[14.5px] font-extrabold leading-tight text-[#3E2B18] tabular-nums">
+                      攻 {item.atk} / 血 {item.hp} · {item.cost === 0 ? '免费奖励' : `${item.cost} 金币`}
+                    </div>
+                  </>
+                );
+              })()}
+
+              {detailShopFood && (() => {
+                const meta = FOOD_CATALOG[detailShopFood.foodId];
+                const canAfford = shopState.gold >= detailShopFood.cost;
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[21px] font-black leading-none text-[#1A1007] whitespace-nowrap">
+                        {meta.name}
+                      </span>
+                      <span className="rounded-lg border-[1.5px] border-[#C78520] bg-[#FFE7AE] px-2 py-0.5 text-[12.5px] font-black leading-tight text-[#6E3400] whitespace-nowrap">
+                        {meta.targetMode === 'single_ally' ? '单体瞄准' : '全店自动'}
+                      </span>
+                    </div>
+                    <div
+                      className={`text-[14.5px] font-extrabold leading-tight tabular-nums ${
+                        canAfford ? 'text-[#3E2B18]' : 'text-[#B91C1C]'
+                      }`}
+                    >
+                      {detailShopFood.cost} 金币{!canAfford ? '（金币不足）' : ''}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
           </div>
 
-          {/* Structured Skill / Equip / Price Copy (dynamic level values, non-blocking) */}
-          <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
-            {selectedTeamPet && (
+          {/* Bottom Tier: Full-Width Accessible Skill & Equipment/Summon Copy (zero truncation) */}
+          <div className="flex flex-1 flex-col justify-center gap-1.5 border-t-[2px] border-[#E4D4B0] pt-1.5">
+            {detailTeamPet && (
               <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-lg font-black text-[#26170B] truncate">
-                      {ANIMAL_CATALOG[selectedTeamPet.species].name}
-                    </span>
-                    <span className="text-xs font-black text-[#9C520C] whitespace-nowrap">
-                      {ANIMAL_CATALOG[selectedTeamPet.species].abilityTag}
-                    </span>
-                  </div>
-                  <span className="text-xs font-black text-[#5C452D] whitespace-nowrap tabular-nums">
-                    {selectedTeamPet.atk}/{selectedTeamPet.hp} · 售价 +{selectedTeamPet.level} 金币
-                  </span>
-                </div>
-                <p className="sap-caption line-clamp-3 text-[12.5px] font-bold leading-snug text-[#3B2611]">
-                  {formatAnimalSkillDesc(selectedTeamPet.species, selectedTeamPet.level)}
+                <p className="sap-caption text-[15px] font-bold leading-[1.35] text-[#26170B]">
+                  {formatAnimalSkillDesc(detailTeamPet.species, detailTeamPet.level)}
                 </p>
-                {selectedTeamPet.equip !== 'none' ? (
-                  <div className="flex items-center gap-1.5 text-[11.5px] font-black text-[#265C1A]">
-                    <EquipSticker equip={selectedTeamPet.equip} scale={0.62} />
-                    <span className="truncate">
-                      装备 {EQUIP_CATALOG[selectedTeamPet.equip].name}：{EQUIP_CATALOG[selectedTeamPet.equip].effectDesc}
+                {detailTeamPet.equip !== 'none' ? (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-[#A5C98E] bg-[#EAF6E0] px-2 py-1 text-[13px] font-extrabold leading-[1.28] text-[#1A4D12]">
+                    <div className="shrink-0">
+                      <EquipSticker equip={detailTeamPet.equip} scale={0.68} />
+                    </div>
+                    <span>
+                      装备 {EQUIP_CATALOG[detailTeamPet.equip].name}：{EQUIP_CATALOG[detailTeamPet.equip].effectDesc}
                     </span>
                   </div>
-                ) : ANIMAL_CATALOG[selectedTeamPet.species].summonPreview ? (
-                  <div className="text-[11px] font-bold text-[#6E5434] truncate">
-                    {ANIMAL_CATALOG[selectedTeamPet.species].summonPreview}
+                ) : ANIMAL_CATALOG[detailTeamPet.species].summonPreview ? (
+                  <div className="rounded-lg bg-[#F3E7CB] px-2 py-1 text-[13px] font-bold leading-[1.28] text-[#573E22]">
+                    {ANIMAL_CATALOG[detailTeamPet.species].summonPreview}
                   </div>
                 ) : null}
               </>
             )}
 
-            {(selectedShopPet || selectedReward) && (() => {
-              const item = selectedShopPet ?? selectedReward!;
+            {(detailShopPet || detailReward) && (() => {
+              const item = detailShopPet ?? detailReward!;
               const meta = ANIMAL_CATALOG[item.species];
               return (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-lg font-black text-[#26170B] truncate">{meta.name}</span>
-                      <span className="text-xs font-black text-[#9C520C] whitespace-nowrap">{meta.abilityTag}</span>
-                    </div>
-                    <span className="text-xs font-black text-[#5C452D] whitespace-nowrap tabular-nums">
-                      {item.atk}/{item.hp} · {item.cost === 0 ? '免费奖励' : `${item.cost} 金币`}
-                    </span>
-                  </div>
-                  <p className="sap-caption line-clamp-3 text-[12.5px] font-bold leading-snug text-[#3B2611]">
+                  <p className="sap-caption text-[15px] font-bold leading-[1.35] text-[#26170B]">
                     {formatAnimalSkillDesc(item.species, 1)}
                   </p>
                   {meta.summonPreview && (
-                    <div className="text-[11px] font-bold text-[#6E5434] truncate">{meta.summonPreview}</div>
+                    <div className="rounded-lg bg-[#F3E7CB] px-2 py-1 text-[13px] font-bold leading-[1.28] text-[#573E22]">
+                      {meta.summonPreview}
+                    </div>
                   )}
                 </>
               );
             })()}
 
-            {selectedShopFood && (() => {
-              const meta = FOOD_CATALOG[selectedShopFood.foodId];
-              const canAfford = shopState.gold >= selectedShopFood.cost;
+            {detailShopFood && (() => {
+              const meta = FOOD_CATALOG[detailShopFood.foodId];
               return (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-lg font-black text-[#26170B] truncate">{meta.name}</span>
-                      <span className="text-xs font-black text-[#9C520C] whitespace-nowrap">
-                        {meta.targetMode === 'single_ally' ? '单体瞄准' : '全店自动'}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-xs font-black whitespace-nowrap tabular-nums ${
-                        canAfford ? 'text-[#5C452D]' : 'text-[#C82828]'
-                      }`}
-                    >
-                      {selectedShopFood.cost} 金币{!canAfford ? '（金币不足）' : ''}
-                    </span>
-                  </div>
-                  <p className="sap-caption line-clamp-3 text-[12.5px] font-bold leading-snug text-[#3B2611]">
+                  <p className="sap-caption text-[15px] font-bold leading-[1.35] text-[#26170B]">
                     {meta.effectDesc}
                   </p>
                   {meta.grantEquip && meta.grantEquip !== 'none' && (
-                    <div className="flex items-center gap-1.5 text-[11.5px] font-black text-[#265C1A]">
-                      <EquipSticker equip={meta.grantEquip} scale={0.62} />
-                      <span className="truncate">
+                    <div className="flex items-center gap-1.5 rounded-lg border border-[#A5C98E] bg-[#EAF6E0] px-2 py-1 text-[13px] font-extrabold leading-[1.28] text-[#1A4D12]">
+                      <div className="shrink-0">
+                        <EquipSticker equip={meta.grantEquip} scale={0.68} />
+                      </div>
+                      <span>
                         赋予装备：{EQUIP_CATALOG[meta.grantEquip].name} — {EQUIP_CATALOG[meta.grantEquip].effectDesc}
                       </span>
                     </div>
@@ -903,15 +917,19 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               e.preventDefault();
               handleDropOnTeamSlot(idx);
             }}
-            onPointerEnter={() => {
+            onPointerEnter={(e) => {
               if (isFoodAimTarget && !foodDrag?.isDragging) {
                 setHoverTeamIdxForAim(idx);
+              }
+              if (e.pointerType !== 'touch' && pet) {
+                setHoveredTarget({ kind: 'team', index: idx });
               }
             }}
             onPointerLeave={() => {
               if (!foodDrag?.isDragging) {
                 setHoverTeamIdxForAim((cur) => (cur === idx ? null : cur));
               }
+              setHoveredTarget((cur) => (cur.kind === 'team' && cur.index === idx ? { kind: 'none' } : cur));
             }}
           >
             {/* Non-rectangular oval ground pedestal highlight for selected or valid placement target */}
@@ -934,7 +952,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               type="button"
               draggable={Boolean(pet)}
               onDragStart={() => {
-                if (pet) setDragPayload({ kind: 'team', index: idx });
+                if (pet) {
+                  setHoveredTarget({ kind: 'none' });
+                  setDragPayload({ kind: 'team', index: idx });
+                }
               }}
               onDragEnd={() => {
                 setDragPayload(null);
@@ -1059,10 +1080,21 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 <button
                   type="button"
                   draggable
-                  onDragStart={() => setDragPayload({ kind: 'shop_pet', index: idx })}
+                  onDragStart={() => {
+                    setHoveredTarget({ kind: 'none' });
+                    setDragPayload({ kind: 'shop_pet', index: idx });
+                  }}
                   onDragEnd={() => {
                     setDragPayload(null);
                     setDragOverTeamIdx(null);
+                  }}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'touch') {
+                      setHoveredTarget({ kind: 'shop_pet', index: idx });
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    setHoveredTarget((cur) => (cur.kind === 'shop_pet' && cur.index === idx ? { kind: 'none' } : cur));
                   }}
                   onClick={() => {
                     sfx.play('click');
@@ -1128,6 +1160,14 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   type="button"
                   data-testid={`shop-food-btn-${idx}`}
                   data-food-target-mode={foodMeta?.targetMode}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'touch') {
+                      setHoveredTarget({ kind: 'shop_food', index: idx });
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    setHoveredTarget((cur) => (cur.kind === 'shop_food' && cur.index === idx ? { kind: 'none' } : cur));
+                  }}
                   onPointerDown={(e) => {
                     if (e.button !== 0) return;
                     if (!isSingleTargetAffordable) return;
@@ -1227,10 +1267,21 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           <button
             type="button"
             draggable
-            onDragStart={() => setDragPayload({ kind: 'reward' })}
+            onDragStart={() => {
+              setHoveredTarget({ kind: 'none' });
+              setDragPayload({ kind: 'reward' });
+            }}
             onDragEnd={() => {
               setDragPayload(null);
               setDragOverTeamIdx(null);
+            }}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== 'touch') {
+                setHoveredTarget({ kind: 'reward' });
+              }
+            }}
+            onPointerLeave={() => {
+              setHoveredTarget((cur) => (cur.kind === 'reward' ? { kind: 'none' } : cur));
             }}
             onClick={() => {
               sfx.play('click');

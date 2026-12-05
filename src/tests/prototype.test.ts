@@ -6,7 +6,6 @@ import { compileBattleTimeline, evaluateBattleFrame } from '../battle/timelineEn
 import {
   BoxRectPx,
   buildGoldenSpec,
-  computeShopTooltipPlacement,
   DEFAULT_VISUAL_SCALE,
   DESIGN_METRICS,
   easeOutBack,
@@ -19,7 +18,9 @@ import {
   PRODUCTION_PRESERVATION_CHECKLIST,
   quantizeNativeAlpha,
   rectsOverlap,
+  resolveShopDetailTarget,
   SHOP_TOP_HUD_EXCLUSION_RECTS,
+  ShopDetailTarget,
   toNativeRect,
 } from '../spec/goldenSpec';
 import { FOOD_CATALOG } from '../data/animals';
@@ -306,7 +307,7 @@ test('8. 5-slot Shop state machine handles freeze, buy, merge level-up reward sl
   assert.equal(swapRes.state.team[4]?.uid, state.team[0]?.uid);
 });
 
-test('9. Supplemental production preservation contract: Golden Spec checklist, dynamic shop tooltip anchoring & safe bounds, 5-key bar geometry, and auto_all vs single_ally food', () => {
+test('9. Supplemental production preservation contract: fixed upper-right shop detail panel across all 13 slots, hover/drag state isolation, 5-key bar geometry, and auto_all vs single_ally food', () => {
   assert.ok(PRODUCTION_PRESERVATION_CHECKLIST.length >= 7);
   assert.equal(FLOW_AND_STATES.shopFeedingAiming.crosshairCount, 5);
   assert.equal(FLOW_AND_STATES.shopFeedingAiming.parabolicDotCount, 10);
@@ -315,11 +316,46 @@ test('9. Supplemental production preservation contract: Golden Spec checklist, d
   assert.equal(FLOW_AND_STATES.battleControlBar5Key.keys.length, 5);
   assert.equal(FLOW_AND_STATES.battleControlBar5Key.candidateSizeClaim, 'PROTOTYPE_CANDIDATE_NOT_STEAM_EXACT');
 
-  // Verify dynamic Shop single-card tooltip anchoring & safe bounds across ALL slots (team, shop pets, shop foods, reward)
+  // Verify fixed upper-right Shop detail panel contract (Steam SAP layout, enlarged for accessibility)
   const cardCfg = DESIGN_METRICS.shop.skillDetailCard;
-  assert.equal(cardCfg.anchorStrategy, 'dynamic_above_with_fallback');
+  assert.equal(cardCfg.anchorStrategy, 'fixed_upper_right_panel');
+  assert.equal(cardCfg.leftPx, 864);
+  assert.equal(cardCfg.topPx, 196);
+  assert.equal(cardCfg.widthPx, 400);
+  assert.equal(cardCfg.heightPx, 212);
   assert.equal(cardCfg.hideDuringDrag, true);
+  assert.equal(cardCfg.hoverPreviewPreservesSelection, true);
 
+  const fixedRect: BoxRectPx = {
+    left: cardCfg.leftPx,
+    top: cardCfg.topPx,
+    right: cardCfg.leftPx + cardCfg.widthPx,
+    bottom: cardCfg.topPx + cardCfg.heightPx,
+  };
+  assert.ok(fixedRect.bottom <= 414, `Fixed detail panel bottom (${fixedRect.bottom}) must stay <= 414px`);
+
+  // Verify Draft Golden Spec Miliastra center-origin Y-up export matches (424, 58, 400x212)
+  const spec = buildGoldenSpec({
+    activePage: 'shop',
+    activeMode: 'arena',
+    previewMode: 'native',
+    viewportMode: 'desktop',
+    fpsMode: '60fps',
+    activePreset: 'B',
+    presetA: PRESET_A_PRODUCTION_APPROX,
+    presetB: PRESET_B_OWNER_CANDIDATE_DEFAULT,
+    visualScale: DEFAULT_VISUAL_SCALE,
+    speedMultiplier: 1,
+    activeScriptId: 'standard',
+    activeFinaleState: 'arena_victory',
+    showSkillBanner: false,
+    audioArbiterEnabled: true,
+  });
+  assert.equal(spec.meta.status, 'draft');
+  assert.equal(spec.layout.shop.skillDetailCard.anchorStrategy, 'fixed_upper_right_panel');
+  assert.deepEqual(spec.layout.shop.skillDetailCard.native, { x: 424, y: 58, width: 400, height: 212 });
+
+  // Verify ZERO overlap with ALL 13 shop slots (5 team + 5 shop pets + 2 shop foods + 1 reward), Top HUD, and bottom buttons
   const petPx = DESIGN_METRICS.shop.petBasePx;
   const foodPx = DESIGN_METRICS.shop.foodBasePx;
   const makeTeamRect = (nx: number): BoxRectPx => {
@@ -343,37 +379,55 @@ test('9. Supplemental production preservation contract: Golden Spec checklist, d
     right: DESIGN_METRICS.shop.shopRewardSlotX * LOGICAL_CANVAS.width + petPx / 2,
     bottom: DESIGN_METRICS.shop.shopRowY * LOGICAL_CANVAS.height + petPx / 2 + 12,
   };
+  const bottomButtons: BoxRectPx[] = [
+    {
+      left: DESIGN_METRICS.shop.bottomLeftReroll.nx * LOGICAL_CANVAS.width,
+      top: DESIGN_METRICS.shop.bottomLeftReroll.ny * LOGICAL_CANVAS.height,
+      right: (DESIGN_METRICS.shop.bottomLeftReroll.nx + DESIGN_METRICS.shop.bottomLeftReroll.nw) * LOGICAL_CANVAS.width,
+      bottom: (DESIGN_METRICS.shop.bottomLeftReroll.ny + DESIGN_METRICS.shop.bottomLeftReroll.nh) * LOGICAL_CANVAS.height,
+    },
+    {
+      left: (DESIGN_METRICS.shop.bottomCenterContextZone.nx - DESIGN_METRICS.shop.bottomCenterContextZone.nw / 2) * LOGICAL_CANVAS.width,
+      top: (DESIGN_METRICS.shop.bottomCenterContextZone.ny - DESIGN_METRICS.shop.bottomCenterContextZone.nh / 2) * LOGICAL_CANVAS.height,
+      right: (DESIGN_METRICS.shop.bottomCenterContextZone.nx + DESIGN_METRICS.shop.bottomCenterContextZone.nw / 2) * LOGICAL_CANVAS.width,
+      bottom: (DESIGN_METRICS.shop.bottomCenterContextZone.ny + DESIGN_METRICS.shop.bottomCenterContextZone.nh / 2) * LOGICAL_CANVAS.height,
+    },
+    {
+      left: DESIGN_METRICS.shop.bottomRightEndTurn.nx * LOGICAL_CANVAS.width,
+      top: DESIGN_METRICS.shop.bottomRightEndTurn.ny * LOGICAL_CANVAS.height,
+      right: (DESIGN_METRICS.shop.bottomRightEndTurn.nx + DESIGN_METRICS.shop.bottomRightEndTurn.nw) * LOGICAL_CANVAS.width,
+      bottom: (DESIGN_METRICS.shop.bottomRightEndTurn.ny + DESIGN_METRICS.shop.bottomRightEndTurn.nh) * LOGICAL_CANVAS.height,
+    },
+  ];
 
   const allTeamRects = DESIGN_METRICS.shop.teamSlotsX.map(makeTeamRect);
   const allShopPetRects = DESIGN_METRICS.shop.shopPetSlotsX.map(makeShopPetRect);
   const allShopFoodRects = DESIGN_METRICS.shop.shopFoodSlotsX.map(makeShopFoodRect);
-  const allHotzones = [...allTeamRects, ...allShopPetRects, ...allShopFoodRects, rewardRect];
+  const all13Slots = [...allTeamRects, ...allShopPetRects, ...allShopFoodRects, rewardRect];
+  assert.equal(all13Slots.length, 13);
 
-  for (const target of allHotzones) {
-    const p = computeShopTooltipPlacement(target, allHotzones);
-    assert.ok(p.rect.left >= cardCfg.safeBoundsPx.left, `Tooltip left ${p.rect.left} out of safe bounds`);
-    assert.ok(p.rect.right <= cardCfg.safeBoundsPx.right, `Tooltip right ${p.rect.right} out of safe bounds`);
-    assert.ok(p.rect.top >= cardCfg.safeBoundsPx.top, `Tooltip top ${p.rect.top} out of safe bounds`);
-    assert.ok(p.rect.bottom <= cardCfg.safeBoundsPx.bottom, `Tooltip bottom ${p.rect.bottom} out of safe bounds`);
-    assert.ok(!rectsOverlap(p.rect, target), 'Dynamic tooltip must NEVER occlude its target');
-    for (const hud of SHOP_TOP_HUD_EXCLUSION_RECTS) {
-      assert.ok(!rectsOverlap(p.rect, hud), 'Dynamic tooltip must NEVER occlude Top HUD');
-    }
-    for (const zone of allHotzones) {
-      assert.ok(!rectsOverlap(p.rect, zone), 'Dynamic tooltip must NEVER occlude valid clickable shop/team hotzones');
-    }
+  for (const hud of SHOP_TOP_HUD_EXCLUSION_RECTS) {
+    assert.ok(!rectsOverlap(fixedRect, hud), 'Fixed detail panel must NEVER overlap Top HUD');
+  }
+  for (const slotRect of all13Slots) {
+    assert.ok(!rectsOverlap(fixedRect, slotRect), 'Fixed detail panel must NEVER overlap any of the 13 shop/team slots');
+  }
+  for (const btnRect of bottomButtons) {
+    assert.ok(!rectsOverlap(fixedRect, btnRect), 'Fixed detail panel must NEVER overlap bottom buttons');
   }
 
-  // Verify boundary auto-flip behaviors (insufficient top space -> flip left / right / below + clamp)
-  const topMidFlip = computeShopTooltipPlacement({ left: 600, top: 100, right: 680, bottom: 180 });
-  assert.equal(topMidFlip.side, 'left');
-  const topLeftFlip = computeShopTooltipPlacement({ left: 30, top: 100, right: 120, bottom: 180 });
-  assert.equal(topLeftFlip.side, 'right');
-  const topRightBlockedLeftFlip = computeShopTooltipPlacement(
-    { left: 1140, top: 100, right: 1240, bottom: 180 },
-    [{ left: 600, top: 90, right: 1130, bottom: 230 }]
-  );
-  assert.equal(topRightBlockedLeftFlip.side, 'below');
+  // Verify independent hover preview vs selection & drag-hide visibility contract across all 13 target kinds
+  const activeSelection: ShopDetailTarget = { kind: 'shop_food', index: 0 };
+  const hoverTeam: ShopDetailTarget = { kind: 'team', index: 2 };
+  const emptyTarget: ShopDetailTarget = { kind: 'none' };
+
+  assert.deepEqual(resolveShopDetailTarget(activeSelection, emptyTarget, false), activeSelection);
+  assert.deepEqual(resolveShopDetailTarget(activeSelection, hoverTeam, false), hoverTeam);
+  assert.deepEqual(activeSelection, { kind: 'shop_food', index: 0 }, 'Hover preview must NEVER mutate selection');
+  assert.deepEqual(resolveShopDetailTarget(activeSelection, emptyTarget, false), activeSelection, 'Leaving hover restores selection');
+  assert.deepEqual(resolveShopDetailTarget(emptyTarget, emptyTarget, false), emptyTarget, 'No selection + no hover hides card');
+  assert.deepEqual(resolveShopDetailTarget(activeSelection, hoverTeam, true), emptyTarget, 'Dragging immediately hides card');
+  assert.deepEqual(resolveShopDetailTarget(activeSelection, emptyTarget, false), activeSelection, 'Ending drag restores selection');
 
   // Verify Battle 5-key bar (80x78, 36px gap) clears Player HUD and Top-Right Menu button
   const bar = DESIGN_METRICS.battle.controlBar5Key;
