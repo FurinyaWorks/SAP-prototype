@@ -1,0 +1,184 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Fredoka', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --font-ui: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-ui);
+    margin: 0;
+    padding: 0;
+    user-select: none;
+  }
+}
+
+/* Pure vector-friendly comic text outlines (no blur filters, matches Miliastra native stroke text) */
+.sap-stroke-sm {
+  font-family: var(--font-display);
+  -webkit-text-stroke: 3px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #111111;
+}
+
+.sap-stroke-md {
+  font-family: var(--font-display);
+  -webkit-text-stroke: 4.5px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 2.5px 0 #111111;
+}
+
+.sap-stroke-lg {
+  font-family: var(--font-display);
+  -webkit-text-stroke: 6.5px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 3.5px 0 #111111;
+}
+
+.sap-stroke-dmg {
+  font-family: var(--font-display);
+  -webkit-text-stroke: 8px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #111111;
+}
+
+/* Signature Steam SAP giant orange button: black inner stroke + crisp white outer sticker frame */
+.sap-orange-btn {
+  background-color: #ff7913;
+  border: 3.5px solid #111111;
+  box-shadow:
+    0 0 0 3.5px #ffffff,
+    inset 0 -5px 0 #d95d08,
+    0 6px 0 rgba(17, 17, 17, 0.25);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), background-color 110ms ease;
+}
+
+.sap-orange-btn:hover:not(:disabled) {
+  background-color: #ff8929;
+  transform: translateY(-2px) scale(1.015);
+}
+
+.sap-orange-btn:active:not(:disabled) {
+  background-color: #e8670a;
+  transform: translateY(2px) scale(0.985);
+  box-shadow:
+    0 0 0 3.5px #ffffff,
+    inset 0 -2px 0 #c24f04,
+    0 2px 0 rgba(17, 17, 17, 0.25);
+}
+
+/* Top-right compact orange icon button */
+.sap-icon-btn {
+  background-color: #f47a18;
+  border: 3px solid #111111;
+  box-shadow:
+    inset 0 -3px 0 #cf5d07,
+    0 3px 0 rgba(17, 17, 17, 0.2);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), background-color 110ms ease;
+}
+
+.sap-icon-btn:hover {
+  background-color: #ff8c2e;
+  transform: translateY(-1px) scale(1.04);
+}
+
+.sap-icon-btn:active {
+  transform: translateY(1px) scale(0.96);
+}
+
+/* Top-left comic white HUD pill badge (strictly matching Steam screenshot) */
+.sap-hud-badge {
+  background-color: #ececec;
+  border: 3px solid #111111;
+  box-shadow:
+    inset 0 -3px 0 #d1d1d1,
+    0 3px 0 rgba(17, 17, 17, 0.2);
+}
+
+/* Custom range slider for the tuning drawer */
+.tuning-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #334155;
+  outline: none;
+}
+
+.tuning-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ff7913;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+}
+
+.tuning-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ff7913;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+}
+
+@keyframes sapFloatUp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.75);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -22px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -34px) scale(0.94);
+  }
+}
+
+.animate-sap-float {
+  animation: sapFloatUp 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes sapPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-sap-pop {
+  animation: sapPopIn 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes sapIdleBob {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-3px) scaleY(1.02);
+  }
+}
+
+.animate-sap-idle {
+  animation: sapIdleBob 2.2s ease-in-out infinite;
+}

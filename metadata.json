@@ -1,0 +1,5 @@
+{
+  "name": "小动物自走棋 · Golden Prototype",
+  "description": "面向千星奇域版的《Super Auto Pets》独立可交互视觉与战斗节奏黄金原型，1:1 对标 Steam 原版四页视觉标准与 1x 战斗手感，并支持实时调参与 Golden Spec JSON 导出。",
+  "requestFramePermissions": []
+}
