@@ -553,8 +553,13 @@ export function App() {
 
         {activePage === 'battle' && (
           <BattleScreen
+            gameMode={gameMode}
             scriptId={battleScript}
             teamName={teamName}
+            playerHearts={shopState.hearts}
+            playerWins={shopState.wins}
+            playerMaxWins={shopState.maxWins}
+            playerTurn={shopState.turn}
             paceConfig={activePace}
             visualScale={visualScale}
             speedMultiplier={speedMultiplier}

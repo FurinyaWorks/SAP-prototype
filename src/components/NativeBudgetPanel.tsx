@@ -6,6 +6,7 @@ import {
   MIGRATION_BOUNDARY,
   NATIVE_MAPPINGS,
   PreviewMode,
+  PRODUCTION_PRESERVATION_CHECKLIST,
   PRODUCTION_REF_SHA,
 } from '../spec/goldenSpec';
 
@@ -182,6 +183,25 @@ export const NativeBudgetPanel: React.FC<NativeBudgetPanelProps> = ({
               ))}
             </ul>
           </div>
+        </div>
+      </section>
+
+      {/* Concise Production Capability Preservation Checklist */}
+      <section className="space-y-1.5">
+        <h3 className="border-b border-slate-700 pb-1 text-[11px] font-bold text-orange-300">
+          生产能力保留清单（不因原型省略而删除）
+        </h3>
+        <div className="space-y-1.5 text-[11px]">
+          {PRODUCTION_PRESERVATION_CHECKLIST.map((item) => (
+            <div key={item.id} className="rounded border border-slate-700/70 bg-slate-900/75 p-2 space-y-1">
+              <div className="font-bold text-emerald-300">{item.domain}</div>
+              <div className="text-slate-200 leading-relaxed">{item.mustPreserve}</div>
+              <div className="text-[10px] text-slate-400">原型边界：{item.prototypeScope}</div>
+              {item.unverifiedOrConstraint && (
+                <div className="text-[10px] font-bold text-amber-300">{item.unverifiedOrConstraint}</div>
+              )}
+            </div>
+          ))}
         </div>
       </section>
 

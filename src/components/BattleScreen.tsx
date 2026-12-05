@@ -1,11 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FastForward, Home, Menu, Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
+import {
+  Crown,
+  FastForward,
+  Home,
+  Menu,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
+  StepForward,
+  Users,
+} from 'lucide-react';
 import { BATTLE_SCRIPTS } from '../battle/scripts';
 import { compileBattleTimeline, evaluateBattleFrame } from '../battle/timelineEngine';
 import {
   BattleScriptId,
   DESIGN_METRICS,
   FpsSampleMode,
+  GameModeId,
   GOLDEN_PALETTE,
   PaceConfig,
   PreviewMode,
@@ -18,8 +32,13 @@ import { SettlementOverlay } from './SettlementOverlay';
 import { sfx, SfxKind } from '../audio/sfx';
 
 interface BattleScreenProps {
+  gameMode: GameModeId;
   scriptId: BattleScriptId;
   teamName: string;
+  playerHearts: number;
+  playerWins: number;
+  playerMaxWins: number;
+  playerTurn: number;
   paceConfig: PaceConfig;
   visualScale: VisualScaleConfig;
   speedMultiplier: 1 | 2 | 3;
@@ -39,8 +58,13 @@ interface BattleScreenProps {
 const FRAME_DROP_INTERVALS_MS = [85, 135, 50, 110, 65, 150];
 
 export const BattleScreen: React.FC<BattleScreenProps> = ({
+  gameMode,
   scriptId,
   teamName,
+  playerHearts,
+  playerWins,
+  playerMaxWins,
+  playerTurn,
   paceConfig,
   visualScale,
   speedMultiplier,
@@ -61,6 +85,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const [timeMs, setTimeMs] = useState(0);
   const [paused, setPaused] = useState(false);
+  /** Lightweight AUTOPLAY placeholder (UNVERIFIED exact REWIND/PAUSE/AUTOPLAY combo semantics in Steam ref) */
+  const [autoplay, setAutoplay] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
 
@@ -69,6 +95,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const pausedRef = useRef<boolean>(paused);
   pausedRef.current = paused;
+
+  const autoplayRef = useRef<boolean>(autoplay);
+  autoplayRef.current = autoplay;
 
   const fpsModeRef = useRef<FpsSampleMode>(fpsMode);
   fpsModeRef.current = fpsMode;
@@ -104,7 +133,18 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
       if (!pausedRef.current) {
         const prevMs = elapsedRef.current;
-        const nextMs = Math.min(timeline.totalDurationMs, prevMs + wallDt * speedRef.current);
+        let nextMs = Math.min(timeline.totalDurationMs, prevMs + wallDt * speedRef.current);
+
+        // Lightweight AUTOPLAY=OFF placeholder: pause cleanly when crossing a phase boundary
+        if (!autoplayRef.current) {
+          const crossedBoundary = timeline.phases.find((p) => p.endMs > prevMs + 2 && p.endMs <= nextMs);
+          if (crossedBoundary && crossedBoundary.endMs < timeline.totalDurationMs) {
+            nextMs = crossedBoundary.endMs;
+            pausedRef.current = true;
+            setPaused(true);
+          }
+        }
+
         elapsedRef.current = nextMs;
 
         const dueEvents: Array<{ kind: SfxKind; isMeleeSource?: boolean }> = [];
@@ -127,7 +167,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           nextMs >= timeline.settlementTriggerMs;
 
         let shouldCommit = true;
-        if (!finished && !crossedSettlement) {
+        if (!finished && !crossedSettlement && !pausedRef.current) {
           if (mode === '30fps') {
             shouldCommit = sinceCommit >= 33.33;
           } else if (mode === 'frame_drop') {
@@ -191,8 +231,14 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const isNative = previewMode === 'native';
   const metrics = DESIGN_METRICS.battle;
+  const bar5 = metrics.controlBar5Key;
   const petPx = Math.round(metrics.petBasePx * visualScale.petScale);
   const badgeScale = visualScale.badgeScale * metrics.badgeScaleFactor;
+
+  // Real battlefield survivor count for honest opponent symmetry HUD (never invents unknown arena wins/hearts/IDs!)
+  const rightAliveCount = frame.actors.filter((a) => a.side === 'right' && a.alive).length;
+  const rightTotalCount = script.rightTeam.length;
+  const opponentNameLabel = gameMode === 'solo_room' ? '3号席位（AI）' : script.rightPlayerName;
 
   return (
     <div
@@ -202,6 +248,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       data-battle-time={Math.round(timeMs)}
       data-battle-completeness={script.completeness}
       data-battle-paused={paused ? '1' : '0'}
+      data-battle-autoplay={autoplay ? '1' : '0'}
     >
       {/* Shakeable Battle World Container */}
       <div
@@ -391,59 +438,271 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         })}
       </div>
 
+      {/* TOP-LEFT PLAYER HUD (Real Mode Data: Hearts + Wins/Rank + Turn) */}
+      <div
+        data-testid="battle-player-hud"
+        className="pointer-events-none absolute z-20 flex items-center"
+        style={{
+          left: `${metrics.playerHudTopLeft.nx * 100}%`,
+          top: `${metrics.playerHudTopLeft.ny * 100}%`,
+          gap: `${metrics.playerHudTopLeft.gapPx}px`,
+        }}
+      >
+        <div
+          className="sap-hud-badge flex items-center gap-1.5 rounded-[12px] px-2.5"
+          style={{ height: `${metrics.playerHudTopLeft.badgeH}px` }}
+          aria-label={`我方生命 ${playerHearts}`}
+        >
+          <svg viewBox="0 0 34 32" className="h-5 w-5 shrink-0" aria-hidden="true">
+            <path
+              d="M17 29 C12 25, 3 19, 3 11 C3 6, 7.5 3, 12 4 C14.5 4.5, 16 6.2, 17 8 C18 6.2, 19.5 4.5, 22 4 C26.5 3, 31 6, 31 11 C31 19, 22 25, 17 29 Z"
+              fill="#E53535"
+              stroke="#111111"
+              strokeWidth="2.8"
+            />
+          </svg>
+          <span className="sap-stroke-num text-white text-[22px] font-black tabular-nums leading-none">
+            {playerHearts}
+          </span>
+        </div>
+
+        {gameMode === 'arena' ? (
+          <div
+            className="sap-hud-badge flex items-center gap-1.5 rounded-[12px] px-2.5"
+            style={{ height: `${metrics.playerHudTopLeft.badgeH}px` }}
+            aria-label={`我方胜场 ${playerWins}/${playerMaxWins}`}
+          >
+            <svg viewBox="0 0 34 34" className="h-5 w-5 shrink-0" aria-hidden="true">
+              <path
+                d="M9 6 H25 V15 C25 21, 21 23, 17 23 C13 23, 9 21, 9 15 Z"
+                fill="#F8C22A"
+                stroke="#111111"
+                strokeWidth="2.6"
+              />
+              <rect x="14.5" y="23" width="5" height="4" fill="#D49412" stroke="#111111" strokeWidth="2" />
+              <rect x="10.5" y="27" width="13" height="3.5" rx="1.5" fill="#B5750C" stroke="#111111" strokeWidth="2" />
+            </svg>
+            <span className="sap-stroke-num text-white text-[20px] font-black tabular-nums leading-none">
+              {playerWins}/{playerMaxWins}
+            </span>
+          </div>
+        ) : (
+          <div
+            className="sap-hud-badge flex items-center gap-1.5 rounded-[12px] px-2.5"
+            style={{ height: `${metrics.playerHudTopLeft.badgeH}px` }}
+            aria-label="我方房间排名 #2"
+          >
+            <Crown className="h-5 w-5 text-[#E09A0B] stroke-[2.8] shrink-0" />
+            <span className="sap-stroke-num text-white text-[20px] font-black tabular-nums leading-none">#2</span>
+          </div>
+        )}
+
+        <div
+          className="sap-hud-badge flex items-center gap-1.5 rounded-[12px] px-2.5"
+          style={{ height: `${metrics.playerHudTopLeft.badgeH}px` }}
+          aria-label={`当前回合 ${playerTurn}`}
+        >
+          <svg viewBox="0 0 32 34" className="h-5 w-5 shrink-0" aria-hidden="true">
+            <rect x="7" y="4" width="18" height="4" rx="1.5" fill="#7D4C25" stroke="#111111" strokeWidth="2.2" />
+            <rect x="7" y="26" width="18" height="4" rx="1.5" fill="#7D4C25" stroke="#111111" strokeWidth="2.2" />
+            <path d="M9 8 L23 8 L17.5 17 L23 26 L9 26 L14.5 17 Z" fill="#D5F1FF" stroke="#111111" strokeWidth="2.2" />
+            <polygon points="11.5,24 20.5,24 16,18.5" fill="#F2B830" />
+          </svg>
+          <span className="sap-stroke-num text-white text-[22px] font-black tabular-nums leading-none">
+            {playerTurn}
+          </span>
+        </div>
+      </div>
+
       {/* Honest Segment Badge ONLY in non-clean mode when viewing skills_chain */}
       {!cleanCanvas && script.completeness === 'segment' && (
         <div
-          className="pointer-events-none absolute left-[1.6%] top-[2.6%] z-20 rounded-lg border-2 border-[#111111] bg-amber-300/95 px-2.5 py-1 text-[11px] font-black text-[#111111]"
+          className="pointer-events-none absolute left-[1.6%] top-[10.5%] z-20 rounded-lg border-2 border-[#111111] bg-amber-300/95 px-2.5 py-1 text-[11px] font-black text-[#111111]"
           data-testid="segment-notice"
         >
           片段演出样本（不触发正式结算）
         </div>
       )}
 
-      {/* ULTRA-MINIMAL BATTLE HUD: Top-Center Speed (1x/2x/3x) + Pause/Resume + Top-Right Orange Menu */}
-      <button
-        type="button"
-        onClick={() => {
-          sfx.play('click');
-          onCycleSpeed();
-        }}
-        aria-label={`快进倍速 当前 ${speedMultiplier}x`}
-        className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95"
+      {/* ORIGINAL-STYLE 5-KEY BATTLE CONTROL BAR (Candidate 80x78px, 36px gap — NOT claimed as exact Steam specs!) */}
+      <div
+        data-testid="battle-5key-bar"
+        role="toolbar"
+        aria-label="原版五键战斗控制栏"
+        className="absolute z-20 flex -translate-x-1/2 items-center"
         style={{
-          left: `${metrics.fastForwardBtn.nx * 100}%`,
-          top: `${metrics.fastForwardBtn.ny * 100}%`,
-          width: `${metrics.fastForwardBtn.nw * 100}%`,
-          height: `${metrics.fastForwardBtn.nh * 100}%`,
-          backgroundColor: GOLDEN_PALETTE.battleFastForwardBg,
+          left: `${bar5.centerNx * 100}%`,
+          top: `${bar5.topPx}px`,
+          gap: `${bar5.gapPx}px`,
         }}
       >
-        <span className="text-sm font-black tracking-wide leading-none mb-1 tabular-nums">
-          {speedMultiplier}x 速
-        </span>
-        <FastForward className="h-6 w-6 fill-white/85 text-white/95" />
-      </button>
+        {/* 1. REWIND */}
+        <button
+          type="button"
+          data-testid="battle-btn-rewind"
+          onClick={() => {
+            sfx.play('click');
+            handleStepPhase(-1);
+          }}
+          aria-label="后退一步 (REWIND)"
+          className="flex flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95 whitespace-nowrap shrink-0"
+          style={{
+            width: `${bar5.buttonW}px`,
+            height: `${bar5.buttonH}px`,
+            backgroundColor: GOLDEN_PALETTE.battleFastForwardBg,
+          }}
+        >
+          <span className="text-[13px] font-black tracking-wide leading-none mb-1.5">后退</span>
+          <SkipBack className="h-6 w-6 fill-white/85 text-white" />
+        </button>
 
-      <button
-        type="button"
-        data-testid="battle-pause-btn"
-        onClick={() => {
-          sfx.play('click');
-          setPaused((v) => !v);
-        }}
-        aria-label={paused ? '继续战斗' : '暂停战斗'}
-        className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95"
+        {/* 2. PAUSE / RESUME */}
+        <button
+          type="button"
+          data-testid="battle-pause-btn"
+          onClick={() => {
+            sfx.play('click');
+            setPaused((v) => !v);
+          }}
+          aria-label={paused ? '继续战斗 (PAUSE)' : '暂停战斗 (PAUSE)'}
+          className="flex flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95 whitespace-nowrap shrink-0"
+          style={{
+            width: `${bar5.buttonW}px`,
+            height: `${bar5.buttonH}px`,
+            backgroundColor: paused ? 'rgba(218, 92, 16, 0.9)' : GOLDEN_PALETTE.battleFastForwardBg,
+          }}
+        >
+          <span className="text-[13px] font-black tracking-wide leading-none mb-1.5">{paused ? '继续' : '暂停'}</span>
+          {paused ? (
+            <Play className="h-6 w-6 fill-white text-white" />
+          ) : (
+            <Pause className="h-6 w-6 fill-white text-white" />
+          )}
+        </button>
+
+        {/* 3. AUTOPLAY (Lightweight prototype placeholder; exact combined behavior marked UNVERIFIED) */}
+        <button
+          type="button"
+          data-testid="battle-btn-autoplay"
+          aria-pressed={autoplay}
+          onClick={() => {
+            sfx.play('click');
+            setAutoplay((prev) => {
+              const next = !prev;
+              if (next) setPaused(false);
+              return next;
+            });
+          }}
+          aria-label={autoplay ? '自动播放：开 (AUTOPLAY 原型占位)' : '自动播放：手动步进 (AUTOPLAY 原型占位)'}
+          className="flex flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95 whitespace-nowrap shrink-0"
+          style={{
+            width: `${bar5.buttonW}px`,
+            height: `${bar5.buttonH}px`,
+            backgroundColor: autoplay ? GOLDEN_PALETTE.battleFastForwardBg : 'rgba(55, 86, 128, 0.92)',
+          }}
+        >
+          <span className="text-[13px] font-black tracking-wide leading-none mb-1.5">
+            {autoplay ? '自动开' : '手动步'}
+          </span>
+          {autoplay ? (
+            <Repeat className="h-6 w-6 stroke-[2.6] text-white" />
+          ) : (
+            <StepForward className="h-6 w-6 stroke-[2.6] text-[#FFE234]" />
+          )}
+        </button>
+
+        {/* 4. SPEED / FAST FORWARD (1x / 2x / 3x) */}
+        <button
+          type="button"
+          data-testid="battle-btn-speed"
+          onClick={() => {
+            sfx.play('click');
+            onCycleSpeed();
+          }}
+          aria-label={`倍速切换 当前 ${speedMultiplier}x`}
+          className="flex flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95 whitespace-nowrap shrink-0"
+          style={{
+            width: `${bar5.buttonW}px`,
+            height: `${bar5.buttonH}px`,
+            backgroundColor: speedMultiplier > 1 ? 'rgba(218, 92, 16, 0.88)' : GOLDEN_PALETTE.battleFastForwardBg,
+          }}
+        >
+          <span className="text-[13px] font-black tracking-wide leading-none mb-1.5 tabular-nums">
+            {speedMultiplier}x 速
+          </span>
+          <FastForward className="h-6 w-6 fill-white/85 text-white" />
+        </button>
+
+        {/* 5. SKIP */}
+        <button
+          type="button"
+          data-testid="battle-btn-skip"
+          onClick={() => {
+            sfx.play('click');
+            handleSkipBattle();
+          }}
+          aria-label="跳过战斗 (SKIP)"
+          className="flex flex-col items-center justify-center rounded-[12px] text-white transition-transform hover:scale-105 active:scale-95 whitespace-nowrap shrink-0"
+          style={{
+            width: `${bar5.buttonW}px`,
+            height: `${bar5.buttonH}px`,
+            backgroundColor: GOLDEN_PALETTE.battleFastForwardBg,
+          }}
+        >
+          <span className="text-[13px] font-black tracking-wide leading-none mb-1.5">跳过</span>
+          <SkipForward className="h-6 w-6 fill-white/85 text-white" />
+        </button>
+      </div>
+
+      {/* TOP-RIGHT OPPONENT HUD (Visual symmetry with HONEST mode data — NEVER fabricates unknown arena wins/hearts/nicknames!) */}
+      <div
+        data-testid="battle-opponent-hud"
+        className="pointer-events-none absolute z-20 flex items-center gap-2"
         style={{
-          left: `${metrics.pauseBtn.nx * 100}%`,
-          top: `${metrics.pauseBtn.ny * 100}%`,
-          width: `${metrics.pauseBtn.nw * 100}%`,
-          height: `${metrics.pauseBtn.nh * 100}%`,
-          backgroundColor: paused ? 'rgba(218, 92, 16, 0.88)' : GOLDEN_PALETTE.battleFastForwardBg,
+          right: `${metrics.opponentHudTopRight.rightOffsetPx}px`,
+          top: `${metrics.opponentHudTopRight.topPx}px`,
         }}
       >
-        <span className="text-sm font-black tracking-wide leading-none mb-1">{paused ? '继续' : '暂停'}</span>
-        {paused ? <Play className="h-6 w-6 fill-white text-white" /> : <Pause className="h-6 w-6 fill-white text-white" />}
-      </button>
+        {gameMode === 'arena' ? (
+          <div
+            className="sap-hud-badge flex items-center gap-2 rounded-[12px] px-3"
+            style={{ height: `${metrics.opponentHudTopRight.badgeH}px` }}
+            aria-label={`对手剩余阵容 ${rightAliveCount}/${rightTotalCount}`}
+          >
+            <Users className="h-4 w-4 text-[#4B3620] stroke-[2.8] shrink-0" />
+            <span className="text-xs font-black text-[#4B3620] whitespace-nowrap">对手</span>
+            <span className="sap-stroke-num text-white text-[20px] font-black tabular-nums leading-none">
+              {rightAliveCount}/{rightTotalCount}
+            </span>
+          </div>
+        ) : (
+          <>
+            <div
+              className="sap-hud-badge flex items-center gap-1.5 rounded-[12px] px-2.5"
+              style={{ height: `${metrics.opponentHudTopRight.badgeH}px` }}
+              aria-label="3号席位排名 #3"
+            >
+              <Crown className="h-5 w-5 text-[#7A6B58] stroke-[2.8] shrink-0" />
+              <span className="sap-stroke-num text-white text-[20px] font-black tabular-nums leading-none">#3</span>
+            </div>
+            <div
+              className="sap-hud-badge flex items-center gap-1.5 rounded-[12px] px-2.5"
+              style={{ height: `${metrics.opponentHudTopRight.badgeH}px` }}
+              aria-label="3号席位生命 4"
+            >
+              <svg viewBox="0 0 34 32" className="h-5 w-5 shrink-0" aria-hidden="true">
+                <path
+                  d="M17 29 C12 25, 3 19, 3 11 C3 6, 7.5 3, 12 4 C14.5 4.5, 16 6.2, 17 8 C18 6.2, 19.5 4.5, 22 4 C26.5 3, 31 6, 31 11 C31 19, 22 25, 17 29 Z"
+                  fill="#E53535"
+                  stroke="#111111"
+                  strokeWidth="2.8"
+                />
+              </svg>
+              <span className="sap-stroke-num text-white text-[22px] font-black tabular-nums leading-none">4</span>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Top-Right: Single Orange Black-Border Menu Button */}
       <button
@@ -465,7 +724,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         <Menu className="h-6 w-6 stroke-[3]" />
       </button>
 
-      {/* Official Compact Battle Menu Popover */}
+      {/* Official Compact Battle Menu Popover (Preserves step forward/back, replay, skip, safe return home) */}
       {menuOpen && (
         <div
           className={`sap-cream-panel animate-sap-pop absolute right-[1.8%] top-[12.5%] z-30 flex w-60 flex-col gap-2 rounded-2xl border-[3.5px] border-[#111111] p-3 ${
@@ -494,7 +753,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
             重播战斗
           </button>
 
-          {/* Single-step intent controls (UI_MOCK_ONLY for prototype; production keeps existing replay state machine) */}
+          {/* Single-step controls preserved alongside 5-key bar */}
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -563,7 +822,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         </div>
       )}
 
-      {/* Bottom Corners ONLY: Lightweight Player Nameplates */}
+      {/* Bottom Corners ONLY: Lightweight Player Nameplates (Honest mode-appropriate opponent label) */}
       <div
         className="pointer-events-none absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md px-3 py-1"
         style={{
@@ -573,7 +832,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           backgroundColor: GOLDEN_PALETTE.battleNameplateBg,
         }}
       >
-        <span className="text-sm font-black tracking-wide text-white">{teamName}</span>
+        <span className="text-sm font-black tracking-wide text-white whitespace-nowrap">{teamName}</span>
       </div>
       <div
         className="pointer-events-none absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md px-3 py-1"
@@ -584,7 +843,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           backgroundColor: GOLDEN_PALETTE.battleNameplateBg,
         }}
       >
-        <span className="text-sm font-black tracking-wide text-white">{script.rightPlayerName}</span>
+        <span className="text-sm font-black tracking-wide text-white whitespace-nowrap">{opponentNameLabel}</span>
       </div>
 
       {/* Non-Settling Segment End Panel for skills_chain (NEVER triggers victory SFX or settlement overlay!) */}

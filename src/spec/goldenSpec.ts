@@ -242,6 +242,8 @@ export const DESIGN_METRICS = {
     bottomLeftReroll: { nx: 0.018, ny: 0.848, nw: 0.215, nh: 0.126, anchor: 'top_left' as AnchorType },
     bottomCenterContextZone: { nx: 0.5, ny: 0.911, nw: 0.44, nh: 0.118, anchor: 'center' as AnchorType },
     bottomRightEndTurn: { nx: 0.73, ny: 0.848, nw: 0.252, nh: 0.126, anchor: 'top_left' as AnchorType },
+    /** Fixed sky-band single-card detail panel: verified clear of HUD (x<=484, x>=1044) & upper road (y>=215) */
+    skillDetailCard: { nx: 0.59, ny: 0.135, nw: 0.4, nh: 0.22, anchor: 'center' as AnchorType },
   },
   battle: {
     petBasePx: 114,
@@ -249,9 +251,20 @@ export const DESIGN_METRICS = {
     badgeBaseH: 43,
     badgeBaseFontPx: 21,
     badgeScaleFactor: 1.04,
-    fastForwardBtn: { nx: 0.465, ny: 0.075, nw: 0.074, nh: 0.098, anchor: 'center' as AnchorType },
-    pauseBtn: { nx: 0.542, ny: 0.075, nw: 0.064, nh: 0.098, anchor: 'center' as AnchorType },
-    topRightMenuBtn: { nx: 0.964, ny: 0.06, nw: 0.038, nh: 0.067, anchor: 'center' as AnchorType },
+    /** Prototype candidate dimensions (80x78px, 36px gap) — calibrated for landscape touch, NOT claimed as exact Steam specs */
+    controlBar5Key: {
+      centerNx: 0.5,
+      topPx: 18,
+      buttonW: 80,
+      buttonH: 78,
+      gapPx: 36,
+      count: 5,
+      totalW: 544, // 5 * 80 + 4 * 36 -> spans x=368..912
+      dimensionStatus: 'PROTOTYPE_CANDIDATE_NOT_STEAM_EXACT' as const,
+    },
+    playerHudTopLeft: { nx: 0.016, ny: 0.025, badgeH: 46, gapPx: 8 },
+    opponentHudTopRight: { rightOffsetPx: 78, topPx: 18, badgeH: 46 },
+    topRightMenuBtn: { nx: 0.965, ny: 0.058, nw: 0.0375, nh: 0.0667, anchor: 'center' as AnchorType },
     unifiedTrackBand: { yPx: 422, heightPx: 128 },
     leftTeamSlotsX: [0.095, 0.175, 0.255, 0.335, 0.415] as const,
     rightTeamSlotsX: [0.585, 0.665, 0.745, 0.825, 0.905] as const,
@@ -493,12 +506,12 @@ export const NATIVE_MAPPINGS: NativeMappingItem[] = [
   },
   {
     id: 'pet_white_halo',
-    element: '宠物额外白色外框描边（Design 预览项）',
+    element: '宠物额外白色贴纸外描边（可选视觉增强 · Design 预览项）',
     tier: 'UNVERIFIED',
     migrationTag: 'PROTOTYPE_ONLY',
     nativeAssetIds: [],
-    reusedFrom: 'Native 约束模式下默认关闭',
-    note: 'UNVERIFIED：生产需确认是否由单图贴图自带而非多控件叠层',
+    reusedFrom: 'Native 约束模式下默认关闭，不假设免费实现',
+    note: 'UNVERIFIED / UNKNOWN：动物成熟生产资产继续复用，不得在原生模式下假设免费外描边',
   },
   {
     id: 'yellow_skill_banner',
@@ -509,7 +522,116 @@ export const NATIVE_MAPPINGS: NativeMappingItem[] = [
     reusedFrom: '默认关闭，不计入正式方案',
     note: 'UNVERIFIED：开启将增加额外控件与遮挡风险，默认关闭',
   },
+  {
+    id: 'battle_5key_control_bar',
+    element: '原版五键战斗控制栏（后退 / 暂停 / 自动 / 倍速 / 跳过）',
+    tier: 'primitive_composed',
+    migrationTag: 'PRODUCT_TARGET',
+    nativeAssetIds: [100001],
+    reusedFrom: '必须保护 15 个跨页复用节点及其图片/位置/尺寸/颜色/旋转/缩放/显隐/热区恢复契约',
+    note: '视觉方向通过；80×78px 与 36px 间距为原型候选尺寸，REWIND/PAUSE/AUTOPLAY 组合行为标待确认',
+  },
 ];
+
+/**
+ * Concise Production Capability Preservation Checklist (supplemental review contract).
+ * Prototype omissions or mock samples NEVER justify deleting mature production capabilities.
+ */
+export interface ProductionPreservationItem {
+  id: string;
+  domain: string;
+  mustPreserve: string;
+  prototypeScope: string;
+  unverifiedOrConstraint?: string;
+}
+
+export const PRODUCTION_PRESERVATION_CHECKLIST: ProductionPreservationItem[] = [
+  {
+    id: 'non_deletion_principle',
+    domain: '总则 · 生产能力不因原型省略而删除',
+    mustPreserve:
+      '除 Owner 明确裁决删除或替换项外，保留全部已有生产业务能力、交互语义、资源复用、数据计算与安全保护；以批准视觉金样替换冲突旧视觉规范，不覆盖成熟业务逻辑。',
+    prototypeScope: '原型仅作为正式视觉与交互设计目标，不代表完整生产功能清单。',
+  },
+  {
+    id: 'shop_feeding_aiming',
+    domain: '商店单体投喂瞄准与 15 节点跨页复用合同',
+    mustPreserve:
+      '选中可负担单体食物时合法己方显示白色圆形十字准星；拖拽时食物留原石板，从中心向光标绘制 10 颗抛物线圆点；悬停合法目标磁吸至中心、圆点与准星变深色且目标准星放大至 1.14x；松手按真实合法性判定投喂；取消/非法/低金币/切页正确清理；随机与全队自动食物不显示单体准星与弧线；切回战斗完整恢复 5 准星 + 10 圆点共 15 个跨页复用节点，严禁新建重复投喂渲染池。去矩形选中框不取消准星、高亮、拖拽与新手引导反馈。',
+    prototypeScope: '原型提供代表性可交互单体投喂（腌黄瓜等）与全店自动食物（罐头）区分示意，不重写完整规则引擎。',
+  },
+  {
+    id: 'shop_skill_detail_reuse',
+    domain: '单卡技能详情与结构化数据复用',
+    mustPreserve:
+      '复用生产已有 ShopFront/Tooltip、tip.preview、独立 44 层 PreviewPortrait 及图鉴预览共享能力；保留动态技能数值、触发语义、装备效果、召唤实体、特殊动物技能与实际价格，严禁将原型固定文案写死为生产业务数据。',
+    prototypeScope:
+      '固定天幕区详情卡验证长技能说明、满编与装备预览不遮挡跑道、HUD、合法点击热区与投喂操作。',
+  },
+  {
+    id: 'battle_5key_and_restore',
+    domain: '五键战斗控制与跨页 15 节点恢复契约',
+    mustPreserve:
+      '生产保留现有单步前进、单步后退、暂停、倍速、跳过及重播能力；调整控制栏必须同步保护 15 个跨页复用节点的图片、位置、尺寸、颜色、旋转、缩放、显隐和热区恢复契约。',
+    prototypeScope: '原型提供五键视觉布局与轻量 AUTOPLAY 占位，不重写完整回放引擎。',
+    unverifiedOrConstraint:
+      'UNVERIFIED：80×78px 与 36px 间距为原型候选尺寸（非 Steam 精确参数）；REWIND/PAUSE/AUTOPLAY 精确组合行为及 AUTOPLAY 正式产品语义待原版操作证据确认。',
+  },
+  {
+    id: 'honest_battle_hud',
+    domain: '双方战斗 HUD 真实模式数据边界',
+    mustPreserve:
+      '双方 HUD 仅展示真实模式数据，严禁编造未知敌方胜场、生命或独立昵称（竞技场异步对手不伪造血量/胜场/ID）；视觉对称不要求数据完全对称。',
+    prototypeScope: '原型按竞技场/本地八席模式区分展示己方与敌方已知字段。',
+  },
+  {
+    id: 'flow_team_naming_3x3',
+    domain: 'Flow & States · 首次出战队伍命名（3×3 = 9 组合）',
+    mustPreserve:
+      '采用 3 前缀 × 3 后缀、两列三行共 6 选项 9 种组合；保留生产已有确定性抽取能力、稳定 ID、首次出战触发及确认流程。',
+    prototypeScope: '原型在首次点击结束回合时呈现两列三行 3×3 确定性稳定 ID 选择面板。',
+  },
+  {
+    id: 'animal_art_boundary',
+    domain: '动物成熟生产资产与白色描边成本边界',
+    mustPreserve: '生产继续复用已有成熟动物资产与 13 槽动物共享池（11×44 + 2×20），不因网页矢量占位替换资产。',
+    prototypeScope: 'Design 预览额外白色贴纸外描边仅作可选视觉增强示意，Native 模式下默认关闭。',
+    unverifiedOrConstraint: 'UNKNOWN / UNVERIFIED：原生模式下不得假设白色贴纸外描边免费实现，成本待生产实测。',
+  },
+];
+
+export const FLOW_AND_STATES = {
+  teamNaming: {
+    trigger: 'first_battle_entry_only',
+    layout: '2_columns_x_3_rows',
+    prefixCount: 3,
+    suffixCount: 3,
+    totalOptions: 6,
+    totalCombinations: 9,
+    deterministicDraw: true,
+    preserveStableIds: true,
+    confirmFlow: 'select_prefix_and_suffix_then_confirm_to_enter_battle',
+  },
+  shopFeedingAiming: {
+    crosshairCount: 5,
+    parabolicDotCount: 10,
+    totalReusedNodes: 15,
+    hoverCrosshairScale: 1.14,
+    foodRemainsOnStonePadDuringDrag: true,
+    autoOrRandomFoodShowsNoCrosshairOrArc: true,
+    forbidDuplicateFeedPool: true,
+  },
+  battleControlBar5Key: {
+    keys: ['REWIND', 'PAUSE', 'AUTOPLAY', 'SPEED', 'SKIP'] as const,
+    candidateSizePx: { width: 80, height: 78, gap: 36 },
+    candidateSizeClaim: 'PROTOTYPE_CANDIDATE_NOT_STEAM_EXACT',
+    unverifiedCombinationBehaviors: [
+      'REWIND + PAUSE + AUTOPLAY exact state-machine interaction pending verified Steam reference evidence',
+      'AUTOPLAY formal production semantics pending product confirmation (lightweight phase-pause placeholder in prototype)',
+    ],
+    preservedProductionActions: ['step_forward', 'step_back', 'pause', 'speed', 'skip', 'replay'] as const,
+  },
+} as const;
 
 /**
  * Honest, lightweight Native Budget Ledger — zero fabricated exact control counts!
@@ -575,24 +697,25 @@ export function buildNativeBudgetLedger(opts: {
 export const MIGRATION_BOUNDARY = {
   PRODUCT_TARGET: [
     '主菜单（单人竞技场 + 本地八席吃鸡 + 图鉴 + 极简设置，去千星奇域后缀）',
-    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、底部中央上下文操作区',
-    '首次出战队伍前后缀命名弹窗（仅在进入首场战斗前触发）',
-    'B 组战斗冲击力曲线（强顿帧、easeOutBack 弹性回弹、连续起跳抛物线旋转击飞）与暂停/倍速/菜单',
+    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、去矩形选中框、固定天幕单卡详情区与底部中央上下文操作区',
+    '商店单体投喂瞄准完整保留（5白圆十字准星+10抛物线圆点磁吸变深/1.14x缩放，全队/随机自动食物不显示，15跨页复用节点零重复建池）',
+    'Flow & States 首次出战队伍命名（3前缀×3后缀两列三行共6选项9组合，保留生产确定性抽取、稳定ID与确认流程）',
+    '原版五键战斗控制栏视觉方向 + B 组战斗冲击力曲线 + 真实模式双侧 HUD（不编造未知敌方胜场/生命/昵称）',
     '小局结算（回看/下一轮/返回大厅含退出确认）与整局4态终局结算（再来一局，无下一轮）',
     '图鉴（106项分类结构、阶位与详情浏览）与八席排行（图形化排名/存活/淘汰）',
     '极简正式设置（仅默认战斗倍速 1x/2x/3x 与关闭）',
   ],
   UI_MOCK_ONLY: [
-    '商店轻量 Mock 经济、固定商店货池与轻量拖拽/合并样本（生产沿用完整 Turtle Pack 规则）',
+    '商店轻量 Mock 经济、固定商店货池、单卡动态文案样本与轻量投喂/拖拽示意（生产沿用完整 Turtle Pack 规则与 ShopFront/Tooltip + 44层 PreviewPortrait）',
     '图鉴代表性样本数据与翻页（生产接入完整 106 项数据：60宠+1树懒+7召唤+27食+11装）',
     '八席排行固定 8 席模拟数据（生产接入真实 1+7 AI 房间状态）',
-    '战斗菜单中的单步后退/单步前进按钮（仅表达视觉与交互意图，生产保留现有真实回放状态机）',
+    '五键控制栏中的 AUTOPLAY 轻量占位与菜单单步前进/后退（生产保留完整单步前进/后退/暂停/倍速/跳过/重播与 15 跨页节点恢复契约）',
     'Web Audio 占位合成音效（生产接入千星真实音频资产，保留双通道语义仲裁契约）',
   ],
   PROTOTYPE_ONLY: [
     '顶部工作台（页面直达切换、16:9 / 19.5:9 横屏切换、Native/Design 预览、纯净画布）',
     '战斗 A/B 节奏一键对照切换与剧本选择（胜/负/平/片段）',
-    '高级工具抽屉（滑条调参、构图参考线、30/60fps/掉帧采样、黄色横幅实验开关、预算映射表、Draft Spec 导出、终局四态直达切换）',
+    '高级工具抽屉（滑条调参、构图参考线、30/60fps/掉帧采样、黄色横幅实验开关、预算映射与生产保留清单、Draft Spec 导出、终局四态直达切换）',
   ],
 } as const;
 
@@ -666,9 +789,12 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
       ],
       openDecisionsAndUnverified: [
         'B 组参数为初版正向体感恢复参考，非 Steam 原版实测数据，待 Owner 最终黑盒定稿',
+        '五键战斗控制栏 80×78px 与 36px 间距为原型候选尺寸，按实际参考及横屏触控效果校准，不宣称为 Steam 原版精确参数',
+        'UNVERIFIED / 待确认：REWIND、PAUSE、AUTOPLAY 的精确组合行为仍需可靠 Steam 原版操作证据，AUTOPLAY 正式产品语义待确认',
+        'UNVERIFIED / UNKNOWN：动物额外白色贴纸外描边属可选视觉增强，原生模式下不得假设免费实现（Native 模式下默认关闭）',
         'Web Audio 为占位合成音，不等价于千星真实音频资源音色与尾音长度',
-        '宠物额外白色外框与黄色技能大横幅标为 UNVERIFIED 且在 Native 模式下默认关闭',
-        '实际生产 GIL 控件净增量、Lua 字节与千星真机中文字体描边效果标为 UNKNOWN，须第二棒实测',
+        '黄色技能大横幅标为 UNVERIFIED 且在 Native 模式下默认关闭',
+        'UNKNOWN：实际生产 GIL 控件净增量、Lua 字节与千星真机中文字体描边效果须后续生产实测',
       ],
     },
     palette: GOLDEN_PALETTE,
@@ -720,10 +846,24 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
         bottomLeftReroll: { ...toNativeRect(DESIGN_METRICS.shop.bottomLeftReroll.nx, DESIGN_METRICS.shop.bottomLeftReroll.ny, DESIGN_METRICS.shop.bottomLeftReroll.nw, DESIGN_METRICS.shop.bottomLeftReroll.nh, 'top_left'), zIndex: 20, hitbox: 'full_rect' },
         bottomCenterContextZone: { ...toNativeRect(DESIGN_METRICS.shop.bottomCenterContextZone.nx, DESIGN_METRICS.shop.bottomCenterContextZone.ny, DESIGN_METRICS.shop.bottomCenterContextZone.nw, DESIGN_METRICS.shop.bottomCenterContextZone.nh, 'center'), zIndex: 20, hitbox: 'contextual_buttons' },
         bottomRightEndTurn: { ...toNativeRect(DESIGN_METRICS.shop.bottomRightEndTurn.nx, DESIGN_METRICS.shop.bottomRightEndTurn.ny, DESIGN_METRICS.shop.bottomRightEndTurn.nw, DESIGN_METRICS.shop.bottomRightEndTurn.nh, 'top_left'), zIndex: 20, hitbox: 'full_rect' },
+        skillDetailCard: { ...toNativeRect(DESIGN_METRICS.shop.skillDetailCard.nx, DESIGN_METRICS.shop.skillDetailCard.ny, DESIGN_METRICS.shop.skillDetailCard.nw, DESIGN_METRICS.shop.skillDetailCard.nh, 'center'), zIndex: 18, hitbox: 'pointer_events_none' },
       },
       battle: {
-        fastForwardBtn: { ...toNativeRect(DESIGN_METRICS.battle.fastForwardBtn.nx, DESIGN_METRICS.battle.fastForwardBtn.ny, DESIGN_METRICS.battle.fastForwardBtn.nw, DESIGN_METRICS.battle.fastForwardBtn.nh, 'center'), zIndex: 20, hitbox: 'full_rect' },
-        pauseBtn: { ...toNativeRect(DESIGN_METRICS.battle.pauseBtn.nx, DESIGN_METRICS.battle.pauseBtn.ny, DESIGN_METRICS.battle.pauseBtn.nw, DESIGN_METRICS.battle.pauseBtn.nh, 'center'), zIndex: 20, hitbox: 'full_rect' },
+        controlBar5Key: {
+          ...toNativeRect(
+            DESIGN_METRICS.battle.controlBar5Key.centerNx,
+            (DESIGN_METRICS.battle.controlBar5Key.topPx + DESIGN_METRICS.battle.controlBar5Key.buttonH / 2) / LOGICAL_CANVAS.height,
+            DESIGN_METRICS.battle.controlBar5Key.totalW / LOGICAL_CANVAS.width,
+            DESIGN_METRICS.battle.controlBar5Key.buttonH / LOGICAL_CANVAS.height,
+            'center'
+          ),
+          buttonW: DESIGN_METRICS.battle.controlBar5Key.buttonW,
+          buttonH: DESIGN_METRICS.battle.controlBar5Key.buttonH,
+          gapPx: DESIGN_METRICS.battle.controlBar5Key.gapPx,
+          dimensionStatus: DESIGN_METRICS.battle.controlBar5Key.dimensionStatus,
+          zIndex: 20,
+          hitbox: 'five_individual_buttons',
+        },
         topRightMenuBtn: { ...toNativeRect(DESIGN_METRICS.battle.topRightMenuBtn.nx, DESIGN_METRICS.battle.topRightMenuBtn.ny, DESIGN_METRICS.battle.topRightMenuBtn.nw, DESIGN_METRICS.battle.topRightMenuBtn.nh, 'center'), zIndex: 20, hitbox: 'full_rect' },
         leftTeamSlots: DESIGN_METRICS.battle.leftTeamSlotsX.map((nx, idx) => ({
           slot: idx,
@@ -749,6 +889,7 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
         btnHome: { ...toNativeRect(DESIGN_METRICS.finale.btnHome.nx, DESIGN_METRICS.finale.btnHome.ny, DESIGN_METRICS.finale.btnHome.nw, DESIGN_METRICS.finale.btnHome.nh, 'center'), zIndex: 31, hitbox: 'full_rect' },
       },
     },
+    flowAndStates: FLOW_AND_STATES,
     rhythm: {
       activePreset: ctx.activePreset,
       presets: {
@@ -775,6 +916,7 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
       runtimeEasings: RUNTIME_EASINGS,
       activeScriptTrace: ctx.scriptDetail ?? null,
     },
+    productionPreservationChecklist: PRODUCTION_PRESERVATION_CHECKLIST,
     migrationBoundary: MIGRATION_BOUNDARY,
     nativeMapping: NATIVE_MAPPINGS,
     nativeBudgetLedger: buildNativeBudgetLedger({

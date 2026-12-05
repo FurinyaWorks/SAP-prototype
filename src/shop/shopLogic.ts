@@ -328,10 +328,38 @@ export function buyShopFood(state: ShopState, foodIndex: number, targetTeamIndex
     return { state, ok: false, error: 'INSUFFICIENT_GOLD', message: '金币不足！' };
   }
   const meta = FOOD_CATALOG[slot.foodId];
-  const team = [...state.team];
 
+  // Auto / shop-wide foods (e.g., canned_food) apply immediately without single-target aiming
+  if (meta.targetMode === 'auto_all') {
+    const shopPets = state.shopPets.map((p) =>
+      p
+        ? {
+            ...p,
+            atk: p.atk + (meta.buffAtk ?? 0),
+            hp: p.hp + (meta.buffHp ?? 0),
+          }
+        : null
+    );
+    const shopFoods = [...state.shopFoods];
+    shopFoods[foodIndex] = null;
+    return {
+      ok: true,
+      state: {
+        ...state,
+        gold: state.gold - slot.cost,
+        shopPets,
+        shopFoods,
+      },
+      message: `已使用 ${meta.name}（全店强化）`,
+    };
+  }
+
+  const team = [...state.team];
   let idx = targetTeamIndex;
-  if (idx === undefined || !team[idx]) {
+  if (idx !== undefined && !team[idx]) {
+    return { state, ok: false, error: 'INVALID_TARGET', message: '请选择合法己方动物' };
+  }
+  if (idx === undefined) {
     for (let i = team.length - 1; i >= 0; i--) {
       if (team[i]) {
         idx = i;

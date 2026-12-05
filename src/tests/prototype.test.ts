@@ -8,13 +8,18 @@ import {
   DEFAULT_VISUAL_SCALE,
   DESIGN_METRICS,
   easeOutBack,
+  FLOW_AND_STATES,
   getClashCycleMs,
   KO_FLYOUT_SPEC,
+  LOGICAL_CANVAS,
   PRESET_A_PRODUCTION_APPROX,
   PRESET_B_OWNER_CANDIDATE_DEFAULT,
+  PRODUCTION_PRESERVATION_CHECKLIST,
   quantizeNativeAlpha,
   toNativeRect,
 } from '../spec/goldenSpec';
+import { FOOD_CATALOG } from '../data/animals';
+import { drawDeterministicTeamNameOptions } from '../components/TeamNameModal';
 import {
   buyShopFood,
   buyShopPet,
@@ -291,4 +296,63 @@ test('8. 5-slot Shop state machine handles freeze, buy, merge level-up reward sl
   const swapRes = swapOrMergeTeamSlots(state, 0, 4);
   assert.equal(swapRes.ok, true);
   assert.equal(swapRes.state.team[4]?.uid, state.team[0]?.uid);
+});
+
+test('9. Supplemental production preservation contract: Golden Spec checklist, shop detail non-overlap, 5-key bar geometry, and auto_all vs single_ally food', () => {
+  assert.ok(PRODUCTION_PRESERVATION_CHECKLIST.length >= 7);
+  assert.equal(FLOW_AND_STATES.shopFeedingAiming.crosshairCount, 5);
+  assert.equal(FLOW_AND_STATES.shopFeedingAiming.parabolicDotCount, 10);
+  assert.equal(FLOW_AND_STATES.shopFeedingAiming.totalReusedNodes, 15);
+  assert.equal(FLOW_AND_STATES.shopFeedingAiming.hoverCrosshairScale, 1.14);
+  assert.equal(FLOW_AND_STATES.battleControlBar5Key.keys.length, 5);
+  assert.equal(FLOW_AND_STATES.battleControlBar5Key.candidateSizeClaim, 'PROTOTYPE_CANDIDATE_NOT_STEAM_EXACT');
+
+  // Verify fixed Shop single-card detail panel clears Top-Left HUD, Top-Right HUD, and Upper Road
+  const card = DESIGN_METRICS.shop.skillDetailCard;
+  const cardLeftPx = (card.nx - card.nw / 2) * LOGICAL_CANVAS.width;
+  const cardRightPx = (card.nx + card.nw / 2) * LOGICAL_CANVAS.width;
+  const cardBottomPx = (card.ny + card.nh / 2) * LOGICAL_CANVAS.height;
+  assert.ok(cardLeftPx > 484, `Detail card left (${cardLeftPx}) must clear Top-Left HUD (<=484px)`);
+  assert.ok(cardRightPx < 1044, `Detail card right (${cardRightPx}) must clear Top-Right HUD (>=1044px)`);
+  assert.ok(cardBottomPx < DESIGN_METRICS.shop.upperRoadBand.yPx - 40, `Detail card bottom (${cardBottomPx}) must clear upper road & pips`);
+
+  // Verify Battle 5-key bar (80x78, 36px gap) clears Player HUD and Top-Right Menu button
+  const bar = DESIGN_METRICS.battle.controlBar5Key;
+  assert.equal(bar.buttonW, 80);
+  assert.equal(bar.buttonH, 78);
+  assert.equal(bar.gapPx, 36);
+  const barLeftPx = bar.centerNx * LOGICAL_CANVAS.width - bar.totalW / 2;
+  const barRightPx = bar.centerNx * LOGICAL_CANVAS.width + bar.totalW / 2;
+  assert.ok(barLeftPx > 300, `5-key bar left (${barLeftPx}) must clear player HUD`);
+  assert.ok(barRightPx < 1200, `5-key bar right (${barRightPx}) must clear opponent HUD & menu`);
+
+  // Verify single_ally vs auto_all food targeting distinction
+  assert.equal(FOOD_CATALOG.pickle.targetMode, 'single_ally');
+  assert.equal(FOOD_CATALOG.canned_food.targetMode, 'auto_all');
+  const initial = createInitialShopState();
+  const prevShopPetAtk = initial.shopPets[0]!.atk;
+  const cannedRes = buyShopFood(initial, 1); // index 1 = canned_food (auto_all)
+  assert.equal(cannedRes.ok, true);
+  assert.equal(cannedRes.state.shopPets[0]!.atk, prevShopPetAtk + 2);
+});
+
+test('10. Flow & States: Team naming uses deterministic 3x3 (6 options, 9 combinations) with stable IDs', () => {
+  assert.equal(FLOW_AND_STATES.teamNaming.prefixCount, 3);
+  assert.equal(FLOW_AND_STATES.teamNaming.suffixCount, 3);
+  assert.equal(FLOW_AND_STATES.teamNaming.totalOptions, 6);
+  assert.equal(FLOW_AND_STATES.teamNaming.totalCombinations, 9);
+
+  const drawA = drawDeterministicTeamNameOptions(42);
+  const drawB = drawDeterministicTeamNameOptions(42);
+  assert.deepEqual(drawA, drawB, 'Deterministic draw must return identical stable IDs for the same seed');
+  assert.equal(drawA.prefixes.length, 3);
+  assert.equal(drawA.suffixes.length, 3);
+
+  const combos = new Set<string>();
+  for (const p of drawA.prefixes) {
+    for (const s of drawA.suffixes) {
+      combos.add(`${p.id}:${s.id}`);
+    }
+  }
+  assert.equal(combos.size, 9, '3 prefixes x 3 suffixes must produce exactly 9 unique stable-ID combinations');
 });

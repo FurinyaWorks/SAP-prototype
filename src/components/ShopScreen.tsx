@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Crown, Home, Menu, Settings, Snowflake, Sparkles, Trophy, X } from 'lucide-react';
-import { ANIMAL_CATALOG, FOOD_CATALOG } from '../data/animals';
-import { DESIGN_METRICS, GameModeId, PreviewMode, VisualScaleConfig } from '../spec/goldenSpec';
+import { ANIMAL_CATALOG, EQUIP_CATALOG, FOOD_CATALOG, formatAnimalSkillDesc } from '../data/animals';
+import { DESIGN_METRICS, GameModeId, LOGICAL_CANVAS, PreviewMode, VisualScaleConfig } from '../spec/goldenSpec';
 import {
   buyShopFood,
   buyShopPet,
@@ -31,8 +31,19 @@ type SelectionTarget =
 type DragPayload =
   | { kind: 'team'; index: number }
   | { kind: 'shop_pet'; index: number }
-  | { kind: 'shop_food'; index: number }
   | { kind: 'reward' };
+
+interface FoodDragState {
+  foodIndex: number;
+  startClientX: number;
+  startClientY: number;
+  originX: number;
+  originY: number;
+  cursorX: number;
+  cursorY: number;
+  isDragging: boolean;
+  hoveredAllyIdx: number | null;
+}
 
 interface ShopScreenProps {
   gameMode: GameModeId;
@@ -52,6 +63,27 @@ interface ShopScreenProps {
   onTriggerError: (msg: string) => void;
 }
 
+const PARABOLIC_DOT_COUNT = 10;
+const AIM_HOVER_SCALE = 1.14;
+const ALLY_SNAP_RADIUS_PX = 64;
+
+function computeParabolicDots(x0: number, y0: number, x1: number, y1: number, count = PARABOLIC_DOT_COUNT) {
+  const cx = (x0 + x1) * 0.5;
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const arcLift = Math.min(130, Math.max(54, dist * 0.34));
+  const cy = Math.min(y0, y1) - arcLift;
+  const dots: Array<{ x: number; y: number; r: number }> = [];
+  for (let i = 1; i <= count; i++) {
+    const t = i / (count + 1);
+    const inv = 1 - t;
+    const x = inv * inv * x0 + 2 * inv * t * cx + t * t * x1;
+    const y = inv * inv * y0 + 2 * inv * t * cy + t * t * y1;
+    const r = 5.2 + Math.sin(t * Math.PI) * 1.4;
+    dots.push({ x, y, r });
+  }
+  return dots;
+}
+
 export const ShopScreen: React.FC<ShopScreenProps> = ({
   gameMode,
   teamName,
@@ -69,9 +101,12 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   transientError,
   onTriggerError,
 }) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [selection, setSelection] = useState<SelectionTarget>({ kind: 'none' });
   const [dragPayload, setDragPayload] = useState<DragPayload | null>(null);
   const [dragOverTeamIdx, setDragOverTeamIdx] = useState<number | null>(null);
+  const [foodDrag, setFoodDrag] = useState<FoodDragState | null>(null);
+  const [hoverTeamIdxForAim, setHoverTeamIdxForAim] = useState<number | null>(null);
   const [overlayModal, setOverlayModal] = useState<'none' | 'almanac' | 'rank' | 'settings' | 'naming'>('none');
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
@@ -82,7 +117,138 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   const foodPx = Math.round(metrics.foodBasePx * visualScale.petScale);
   const badgeScale = visualScale.badgeScale;
 
+  const clearAimingFeedback = useCallback(() => {
+    setFoodDrag(null);
+    setHoverTeamIdxForAim(null);
+    setDragPayload(null);
+    setDragOverTeamIdx(null);
+  }, []);
+
+  // Clean up aiming feedback on modal open or unmount/page transition
+  useEffect(() => {
+    if (overlayModal !== 'none') {
+      clearAimingFeedback();
+    }
+  }, [overlayModal, clearAimingFeedback]);
+
+  useEffect(() => {
+    return () => {
+      clearAimingFeedback();
+    };
+  }, [clearAimingFeedback]);
+
+  const toLogicalPoint = useCallback((clientX: number, clientY: number): { x: number; y: number } | null => {
+    const el = stageRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * LOGICAL_CANVAS.width,
+      y: ((clientY - rect.top) / rect.height) * LOGICAL_CANVAS.height,
+    };
+  }, []);
+
+  const findHoveredValidAlly = useCallback(
+    (lx: number, ly: number): number | null => {
+      let bestIdx: number | null = null;
+      let bestDist = ALLY_SNAP_RADIUS_PX;
+      for (let i = 0; i < metrics.teamSlotsX.length; i++) {
+        if (!shopState.team[i]) continue;
+        const ax = metrics.teamSlotsX[i] * LOGICAL_CANVAS.width;
+        const ay = metrics.teamSlotsY * LOGICAL_CANVAS.height;
+        const d = Math.hypot(lx - ax, ly - ay);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    },
+    [metrics.teamSlotsX, metrics.teamSlotsY, shopState.team]
+  );
+
+  // Global pointer tracking during single-target food drag (food stays anchored on its stone pad!)
+  useEffect(() => {
+    if (!foodDrag) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const pt = toLogicalPoint(e.clientX, e.clientY);
+      if (!pt) return;
+      const movedEnough =
+        foodDrag.isDragging || Math.hypot(e.clientX - foodDrag.startClientX, e.clientY - foodDrag.startClientY) > 6;
+      const hoveredAllyIdx = movedEnough ? findHoveredValidAlly(pt.x, pt.y) : null;
+      setFoodDrag((prev) =>
+        prev
+          ? {
+              ...prev,
+              isDragging: movedEnough,
+              cursorX: pt.x,
+              cursorY: pt.y,
+              hoveredAllyIdx,
+            }
+          : null
+      );
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const pt = toLogicalPoint(e.clientX, e.clientY);
+      const movedEnough =
+        foodDrag.isDragging || Math.hypot(e.clientX - foodDrag.startClientX, e.clientY - foodDrag.startClientY) > 6;
+      const dropAllyIdx = movedEnough && pt ? findHoveredValidAlly(pt.x, pt.y) : null;
+      const fIdx = foodDrag.foodIndex;
+
+      setFoodDrag(null);
+      setHoverTeamIdxForAim(null);
+
+      if (movedEnough) {
+        if (dropAllyIdx !== null) {
+          const res = buyShopFood(shopState, fIdx, dropAllyIdx);
+          if (res.ok) {
+            sfx.play('buff');
+            onUpdateShop(res.state);
+            setSelection({ kind: 'none' });
+          } else {
+            sfx.play('error');
+            onTriggerError(res.message ?? '无法投喂');
+          }
+        }
+        // Invalid drop or release on grass cancels feeding cleanly
+        return;
+      }
+
+      // Click (no drag): toggle food selection
+      sfx.play('click');
+      setSelection((prev) =>
+        prev.kind === 'shop_food' && prev.index === fIdx ? { kind: 'none' } : { kind: 'shop_food', index: fIdx }
+      );
+    };
+
+    const handleCancel = () => {
+      setFoodDrag(null);
+      setHoverTeamIdxForAim(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleCancel();
+        setSelection({ kind: 'none' });
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handleCancel);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [foodDrag, toLogicalPoint, findHoveredValidAlly, shopState, onUpdateShop, onTriggerError]);
+
   const handleReroll = () => {
+    clearAimingFeedback();
     setSelection({ kind: 'none' });
     const res = rerollShop(shopState);
     if (!res.ok) {
@@ -135,17 +301,22 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
       }
     }
 
-    if (selection.kind === 'shop_food' && slotPet) {
-      const res = buyShopFood(shopState, selection.index, idx);
-      if (res.ok) {
-        sfx.play('buff');
-        onUpdateShop(res.state);
-        setSelection({ kind: 'none' });
-        return;
-      } else {
-        sfx.play('error');
-        onTriggerError(res.message ?? '金币不足！');
-        return;
+    if (selection.kind === 'shop_food') {
+      const foodSlot = shopState.shopFoods[selection.index];
+      const foodMeta = foodSlot ? FOOD_CATALOG[foodSlot.foodId] : null;
+      if (foodSlot && foodMeta?.targetMode === 'single_ally' && slotPet) {
+        const res = buyShopFood(shopState, selection.index, idx);
+        if (res.ok) {
+          sfx.play('buff');
+          onUpdateShop(res.state);
+          setSelection({ kind: 'none' });
+          setHoverTeamIdxForAim(null);
+          return;
+        } else {
+          sfx.play('error');
+          onTriggerError(res.message ?? '金币不足！');
+          return;
+        }
       }
     }
 
@@ -179,15 +350,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
       } else {
         sfx.play('error');
         onTriggerError(res.message ?? '无法购买');
-      }
-    } else if (dragPayload.kind === 'shop_food') {
-      const res = buyShopFood(shopState, dragPayload.index, targetIdx);
-      if (res.ok) {
-        sfx.play('buff');
-        onUpdateShop(res.state);
-      } else {
-        sfx.play('error');
-        onTriggerError(res.message ?? '无法投喂');
       }
     } else if (dragPayload.kind === 'reward') {
       const res = claimRewardPet(shopState, targetIdx);
@@ -234,6 +396,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     sfx.play('buff');
     onUpdateShop(res.state);
     setSelection({ kind: 'none' });
+    clearAimingFeedback();
   };
 
   const handleClaimReward = () => {
@@ -254,11 +417,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
       sfx.play('freeze');
       onUpdateShop(res.state);
       setSelection({ kind: 'none' });
+      clearAimingFeedback();
     }
   };
 
   const handleEndTurnClick = () => {
     sfx.play('click');
+    clearAimingFeedback();
     setSelection({ kind: 'none' });
     if (!hasNamedTeam) {
       setOverlayModal('naming');
@@ -267,18 +432,47 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     onEndTurn();
   };
 
-  // Resolve bottom-center contextual action bar content (strictly EMPTY GRASS when unselected!)
   const selectedTeamPet = selection.kind === 'team' ? shopState.team[selection.index] : null;
   const selectedShopPet = selection.kind === 'shop_pet' ? shopState.shopPets[selection.index] : null;
   const selectedShopFood = selection.kind === 'shop_food' ? shopState.shopFoods[selection.index] : null;
   const selectedReward = selection.kind === 'reward' ? shopState.rewardSlot : null;
 
+  // Determine whether single-target feeding crosshairs (up to 5) and parabolic arc (10 dots) should be active
+  const activeAimFoodIdx =
+    foodDrag !== null ? foodDrag.foodIndex : selection.kind === 'shop_food' ? selection.index : null;
+  const activeAimFoodSlot = activeAimFoodIdx !== null ? shopState.shopFoods[activeAimFoodIdx] : null;
+  const activeAimFoodMeta = activeAimFoodSlot ? FOOD_CATALOG[activeAimFoodSlot.foodId] : null;
+  const showSingleTargetAiming = Boolean(
+    activeAimFoodSlot &&
+      activeAimFoodMeta &&
+      activeAimFoodMeta.targetMode === 'single_ally' &&
+      shopState.gold >= activeAimFoodSlot.cost
+  );
+
+  const lockedTargetAllyIdx =
+    foodDrag?.isDragging ? foodDrag.hoveredAllyIdx : showSingleTargetAiming ? hoverTeamIdxForAim : null;
+
+  const arcDots = (() => {
+    if (!showSingleTargetAiming || !foodDrag || !foodDrag.isDragging) return null;
+    const endX =
+      foodDrag.hoveredAllyIdx !== null
+        ? metrics.teamSlotsX[foodDrag.hoveredAllyIdx] * LOGICAL_CANVAS.width
+        : foodDrag.cursorX;
+    const endY =
+      foodDrag.hoveredAllyIdx !== null ? metrics.teamSlotsY * LOGICAL_CANVAS.height : foodDrag.cursorY;
+    return computeParabolicDots(foodDrag.originX, foodDrag.originY, endX, endY, PARABOLIC_DOT_COUNT);
+  })();
+
+  const detailRect = metrics.skillDetailCard;
+
   return (
     <div
+      ref={stageRef}
       className="sap-stage-light relative h-full w-full overflow-hidden select-none"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setSelection({ kind: 'none' });
+          clearAimingFeedback();
           setMenuOpen(false);
           setConfirmExit(false);
         }
@@ -390,6 +584,155 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       </div>
 
+      {/* FIXED SKY-BAND SINGLE-CARD SKILL DETAIL PANEL (pointer-events-none; verified clear of HUD, roads & feeding drag) */}
+      {(selectedTeamPet || selectedShopPet || selectedShopFood || selectedReward) && (
+        <div
+          data-testid="shop-skill-detail-card"
+          className={`sap-cream-panel animate-sap-pop pointer-events-none absolute z-20 flex items-center gap-3.5 rounded-[20px] border-[3.5px] border-[#111111] px-4 py-2.5 ${
+            isNative ? 'shadow-[0_6px_0_rgba(17,17,17,0.22)]' : 'shadow-[0_0_0_3px_#FFFFFF,0_7px_0_rgba(17,17,17,0.22)]'
+          }`}
+          style={{
+            left: `${detailRect.nx * 100}%`,
+            top: `${detailRect.ny * 100}%`,
+            width: `${detailRect.nw * 100}%`,
+            minHeight: `${Math.round(detailRect.nh * LOGICAL_CANVAS.height * 0.72)}px`,
+            maxHeight: `${Math.round(detailRect.nh * LOGICAL_CANVAS.height)}px`,
+            transform: 'translate(-50%, -50%)',
+          }}
+        >
+          {/* Portrait Preview Slot (production reuses 44-layer PreviewPortrait / ShopFront Tooltip) */}
+          <div className="relative flex h-[84px] w-[84px] shrink-0 items-center justify-center rounded-2xl border-[2.5px] border-[#111111] bg-[#EFE3C6]">
+            {selectedTeamPet && (
+              <>
+                <PetSprite species={selectedTeamPet.species} facing="right" size={72} previewMode={previewMode} />
+                <span className="absolute -bottom-2 -right-2 rounded-md border-2 border-[#111111] bg-[#FFD34E] px-1.5 py-0.5 text-[10px] font-black text-[#26170B] tabular-nums">
+                  Lvl {selectedTeamPet.level}
+                </span>
+              </>
+            )}
+            {selectedShopPet && (
+              <>
+                <PetSprite species={selectedShopPet.species} facing="right" size={72} previewMode={previewMode} />
+                <div className="absolute -left-2 -top-2">
+                  <TierDie tier={selectedShopPet.tier} scale={0.74} previewMode={previewMode} />
+                </div>
+              </>
+            )}
+            {selectedReward && (
+              <>
+                <PetSprite species={selectedReward.species} facing="right" size={72} previewMode={previewMode} />
+                <div className="absolute -left-2 -top-2">
+                  <TierDie tier={selectedReward.tier} scale={0.74} previewMode={previewMode} />
+                </div>
+              </>
+            )}
+            {selectedShopFood && (
+              <>
+                <FoodSprite foodId={selectedShopFood.foodId} size={68} previewMode={previewMode} />
+                <div className="absolute -left-2 -top-2">
+                  <TierDie tier={selectedShopFood.tier} scale={0.74} previewMode={previewMode} />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Structured Skill / Equip / Price Copy (dynamic level values, non-blocking) */}
+          <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+            {selectedTeamPet && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-lg font-black text-[#26170B] truncate">
+                      {ANIMAL_CATALOG[selectedTeamPet.species].name}
+                    </span>
+                    <span className="text-xs font-black text-[#9C520C] whitespace-nowrap">
+                      {ANIMAL_CATALOG[selectedTeamPet.species].abilityTag}
+                    </span>
+                  </div>
+                  <span className="text-xs font-black text-[#5C452D] whitespace-nowrap tabular-nums">
+                    {selectedTeamPet.atk}/{selectedTeamPet.hp} · 售价 +{selectedTeamPet.level} 金币
+                  </span>
+                </div>
+                <p className="sap-caption line-clamp-3 text-[12.5px] font-bold leading-snug text-[#3B2611]">
+                  {formatAnimalSkillDesc(selectedTeamPet.species, selectedTeamPet.level)}
+                </p>
+                {selectedTeamPet.equip !== 'none' ? (
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-black text-[#265C1A]">
+                    <EquipSticker equip={selectedTeamPet.equip} scale={0.62} />
+                    <span className="truncate">
+                      装备 {EQUIP_CATALOG[selectedTeamPet.equip].name}：{EQUIP_CATALOG[selectedTeamPet.equip].effectDesc}
+                    </span>
+                  </div>
+                ) : ANIMAL_CATALOG[selectedTeamPet.species].summonPreview ? (
+                  <div className="text-[11px] font-bold text-[#6E5434] truncate">
+                    {ANIMAL_CATALOG[selectedTeamPet.species].summonPreview}
+                  </div>
+                ) : null}
+              </>
+            )}
+
+            {(selectedShopPet || selectedReward) && (() => {
+              const item = selectedShopPet ?? selectedReward!;
+              const meta = ANIMAL_CATALOG[item.species];
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-lg font-black text-[#26170B] truncate">{meta.name}</span>
+                      <span className="text-xs font-black text-[#9C520C] whitespace-nowrap">{meta.abilityTag}</span>
+                    </div>
+                    <span className="text-xs font-black text-[#5C452D] whitespace-nowrap tabular-nums">
+                      {item.atk}/{item.hp} · {item.cost === 0 ? '免费奖励' : `${item.cost} 金币`}
+                    </span>
+                  </div>
+                  <p className="sap-caption line-clamp-3 text-[12.5px] font-bold leading-snug text-[#3B2611]">
+                    {formatAnimalSkillDesc(item.species, 1)}
+                  </p>
+                  {meta.summonPreview && (
+                    <div className="text-[11px] font-bold text-[#6E5434] truncate">{meta.summonPreview}</div>
+                  )}
+                </>
+              );
+            })()}
+
+            {selectedShopFood && (() => {
+              const meta = FOOD_CATALOG[selectedShopFood.foodId];
+              const canAfford = shopState.gold >= selectedShopFood.cost;
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-lg font-black text-[#26170B] truncate">{meta.name}</span>
+                      <span className="text-xs font-black text-[#9C520C] whitespace-nowrap">
+                        {meta.targetMode === 'single_ally' ? '单体瞄准' : '全店自动'}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-xs font-black whitespace-nowrap tabular-nums ${
+                        canAfford ? 'text-[#5C452D]' : 'text-[#C82828]'
+                      }`}
+                    >
+                      {selectedShopFood.cost} 金币{!canAfford ? '（金币不足）' : ''}
+                    </span>
+                  </div>
+                  <p className="sap-caption line-clamp-3 text-[12.5px] font-bold leading-snug text-[#3B2611]">
+                    {meta.effectDesc}
+                  </p>
+                  {meta.grantEquip && meta.grantEquip !== 'none' && (
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-black text-[#265C1A]">
+                      <EquipSticker equip={meta.grantEquip} scale={0.62} />
+                      <span className="truncate">
+                        赋予装备：{EQUIP_CATALOG[meta.grantEquip].name} — {EQUIP_CATALOG[meta.grantEquip].effectDesc}
+                      </span>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Top-Right Bright-Orange Thick-Black-Border Square Icon Buttons */}
       <div
         className="absolute z-20 flex items-center"
@@ -493,16 +836,17 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       )}
 
-      {/* UPPER ROAD: Player 5-Slot Formation (Click + Drag-and-Drop!) */}
+      {/* UPPER ROAD: Player 5-Slot Formation (No rectangular selection box; keeps valid-target pad highlight + feeding crosshairs) */}
       {metrics.teamSlotsX.map((nx, idx) => {
         const pet = shopState.team[idx];
         const isSelected = selection.kind === 'team' && selection.index === idx;
-        const canReceiveAction =
+        const canReceivePetOrSwap =
           dragOverTeamIdx === idx ||
           (selection.kind === 'team' && selection.index !== idx) ||
           (selection.kind === 'shop_pet' && (!pet || pet.species === shopState.shopPets[selection.index]?.species)) ||
-          (selection.kind === 'reward' && (!pet || pet.species === shopState.rewardSlot?.species)) ||
-          (selection.kind === 'shop_food' && Boolean(pet));
+          (selection.kind === 'reward' && (!pet || pet.species === shopState.rewardSlot?.species));
+        const isFoodAimTarget = showSingleTargetAiming && Boolean(pet);
+        const isLockedAimTarget = isFoodAimTarget && lockedTargetAllyIdx === idx;
 
         return (
           <div
@@ -522,7 +866,33 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               e.preventDefault();
               handleDropOnTeamSlot(idx);
             }}
+            onPointerEnter={() => {
+              if (isFoodAimTarget && !foodDrag?.isDragging) {
+                setHoverTeamIdxForAim(idx);
+              }
+            }}
+            onPointerLeave={() => {
+              if (!foodDrag?.isDragging) {
+                setHoverTeamIdxForAim((cur) => (cur === idx ? null : cur));
+              }
+            }}
           >
+            {/* Non-rectangular oval ground pedestal highlight for selected or valid placement target */}
+            {(isSelected || canReceivePetOrSwap) && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-2 z-0 rounded-full"
+                style={{
+                  width: `${petPx * 0.9}px`,
+                  height: '32px',
+                  background: isSelected
+                    ? 'radial-gradient(ellipse at center, rgba(255,232,102,0.72) 0%, rgba(255,210,60,0.08) 78%)'
+                    : 'radial-gradient(ellipse at center, rgba(255,244,160,0.56) 0%, rgba(255,220,90,0.04) 76%)',
+                  border: isSelected ? '2.5px solid #FFE234' : '2px dashed rgba(255,248,200,0.88)',
+                }}
+              />
+            )}
+
             <button
               type="button"
               draggable={Boolean(pet)}
@@ -535,9 +905,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               }}
               onClick={() => handleTeamSlotClick(idx)}
               aria-label={pet ? `我方槽位 ${idx + 1} ${ANIMAL_CATALOG[pet.species].name} ${pet.atk}/${pet.hp}` : `空阵容槽位 ${idx + 1}`}
-              className={`relative flex flex-col items-center justify-center rounded-2xl p-1 transition-transform ${
-                isSelected ? '-translate-y-2 scale-105' : 'hover:-translate-y-1'
-              } ${canReceiveAction ? 'ring-4 ring-[#FFE156] ring-offset-0' : ''}`}
+              className={`relative z-10 flex flex-col items-center justify-center p-1 transition-transform ${
+                isSelected ? '-translate-y-2.5 scale-105' : 'hover:-translate-y-1'
+              }`}
               style={{ minWidth: petPx, minHeight: petPx }}
             >
               {pet ? (
@@ -555,11 +925,72 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 <span className="sr-only">空槽位</span>
               )}
             </button>
+
+            {/* Production-Preserved Single-Target Food Crosshair (White circular reticle -> dark & 1.14x on valid hover) */}
+            {isFoodAimTarget && (
+              <div
+                data-testid={`feed-crosshair-${idx}`}
+                data-locked={isLockedAimTarget ? '1' : '0'}
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-1/2 z-30 transition-transform duration-100"
+                style={{
+                  transform: `translate(-50%, -50%) scale(${isLockedAimTarget ? AIM_HOVER_SCALE : 1})`,
+                }}
+              >
+                <svg width="72" height="72" viewBox="0 0 72 72">
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r="23"
+                    fill={isLockedAimTarget ? 'rgba(26, 20, 16, 0.16)' : 'rgba(255, 255, 255, 0.16)'}
+                    stroke={isLockedAimTarget ? '#1E1712' : '#FFFFFF'}
+                    strokeWidth="4.2"
+                  />
+                  <line
+                    x1="36"
+                    y1="4"
+                    x2="36"
+                    y2="19"
+                    stroke={isLockedAimTarget ? '#1E1712' : '#FFFFFF'}
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="36"
+                    y1="53"
+                    x2="36"
+                    y2="68"
+                    stroke={isLockedAimTarget ? '#1E1712' : '#FFFFFF'}
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="4"
+                    y1="36"
+                    x2="19"
+                    y2="36"
+                    stroke={isLockedAimTarget ? '#1E1712' : '#FFFFFF'}
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="53"
+                    y1="36"
+                    x2="68"
+                    y2="36"
+                    stroke={isLockedAimTarget ? '#1E1712' : '#FFFFFF'}
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="36" cy="36" r="4" fill={isLockedAimTarget ? '#1E1712' : '#FFFFFF'} />
+                </svg>
+              </div>
+            )}
           </div>
         );
       })}
 
-      {/* LOWER ROAD LEFT: Up to 5 Shop Pet Slots (No pet-head floating buttons — actions live in bottom-center!) */}
+      {/* LOWER ROAD LEFT: Up to 5 Shop Pet Slots (No rectangular selection box!) */}
       {metrics.shopPetSlotsX.map((nx, idx) => {
         const slot = shopState.shopPets[idx];
         const isSelected = selection.kind === 'shop_pet' && selection.index === idx;
@@ -575,43 +1006,62 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
             }}
           >
             {slot && (
-              <button
-                type="button"
-                draggable
-                onDragStart={() => setDragPayload({ kind: 'shop_pet', index: idx })}
-                onDragEnd={() => {
-                  setDragPayload(null);
-                  setDragOverTeamIdx(null);
-                }}
-                onClick={() => {
-                  sfx.play('click');
-                  setSelection(isSelected ? { kind: 'none' } : { kind: 'shop_pet', index: idx });
-                }}
-                aria-label={`商店宠物 ${ANIMAL_CATALOG[slot.species].name} ${slot.atk}/${slot.hp}${slot.frozen ? ' 已冻结' : ''}`}
-                className={`relative flex flex-col items-center justify-center rounded-2xl p-1 transition-transform ${
-                  isSelected ? '-translate-y-2 scale-105 ring-4 ring-[#FFE156]' : 'hover:-translate-y-1'
-                }`}
-              >
-                <div className="absolute -top-5 -left-1 z-20">
-                  <TierDie tier={slot.tier} scale={badgeScale * 0.92} previewMode={previewMode} />
-                </div>
-                <div className="relative">
-                  <PetSprite species={slot.species} facing="right" size={petPx - 4} previewMode={previewMode} />
-                  {slot.frozen && <IceFreezeOverlay />}
-                </div>
-                <div className="-mt-3 z-20">
-                  <StatBadges atk={slot.atk} hp={slot.hp} scale={badgeScale * 0.96} previewMode={previewMode} />
-                </div>
-              </button>
+              <>
+                {isSelected && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-2 z-0 rounded-full"
+                    style={{
+                      width: `${petPx * 0.88}px`,
+                      height: '30px',
+                      background: 'radial-gradient(ellipse at center, rgba(255,232,102,0.72) 0%, rgba(255,210,60,0.06) 78%)',
+                      border: '2.5px solid #FFE234',
+                    }}
+                  />
+                )}
+                <button
+                  type="button"
+                  draggable
+                  onDragStart={() => setDragPayload({ kind: 'shop_pet', index: idx })}
+                  onDragEnd={() => {
+                    setDragPayload(null);
+                    setDragOverTeamIdx(null);
+                  }}
+                  onClick={() => {
+                    sfx.play('click');
+                    clearAimingFeedback();
+                    setSelection(isSelected ? { kind: 'none' } : { kind: 'shop_pet', index: idx });
+                  }}
+                  aria-label={`商店宠物 ${ANIMAL_CATALOG[slot.species].name} ${slot.atk}/${slot.hp}${slot.frozen ? ' 已冻结' : ''}`}
+                  className={`relative z-10 flex flex-col items-center justify-center p-1 transition-transform ${
+                    isSelected ? '-translate-y-2.5 scale-105' : 'hover:-translate-y-1'
+                  }`}
+                >
+                  <div className="absolute -top-5 -left-1 z-20">
+                    <TierDie tier={slot.tier} scale={badgeScale * 0.92} previewMode={previewMode} />
+                  </div>
+                  <div className="relative">
+                    <PetSprite species={slot.species} facing="right" size={petPx - 4} previewMode={previewMode} />
+                    {slot.frozen && <IceFreezeOverlay />}
+                  </div>
+                  <div className="-mt-3 z-20">
+                    <StatBadges atk={slot.atk} hp={slot.hp} scale={badgeScale * 0.96} previewMode={previewMode} />
+                  </div>
+                </button>
+              </>
             )}
           </div>
         );
       })}
 
-      {/* LOWER ROAD RIGHT: 2 Shop Food Slots */}
+      {/* LOWER ROAD RIGHT: 2 Shop Food Slots (Single-target foods support stone-pad-anchored parabolic drag aiming!) */}
       {metrics.shopFoodSlotsX.map((nx, idx) => {
         const slot = shopState.shopFoods[idx];
         const isSelected = selection.kind === 'shop_food' && selection.index === idx;
+        const foodMeta = slot ? FOOD_CATALOG[slot.foodId] : null;
+        const isSingleTargetAffordable = Boolean(
+          slot && foodMeta?.targetMode === 'single_ally' && shopState.gold >= slot.cost
+        );
 
         return (
           <div
@@ -624,37 +1074,96 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
             }}
           >
             {slot && (
-              <button
-                type="button"
-                draggable
-                onDragStart={() => setDragPayload({ kind: 'shop_food', index: idx })}
-                onDragEnd={() => {
-                  setDragPayload(null);
-                  setDragOverTeamIdx(null);
-                }}
-                onClick={() => {
-                  sfx.play('click');
-                  setSelection(isSelected ? { kind: 'none' } : { kind: 'shop_food', index: idx });
-                }}
-                aria-label={`商店食物 ${FOOD_CATALOG[slot.foodId].name}${slot.frozen ? ' 已冻结' : ''}`}
-                className={`relative flex flex-col items-center justify-center rounded-2xl p-1 transition-transform ${
-                  isSelected ? '-translate-y-2 scale-105 ring-4 ring-[#FFE156]' : 'hover:-translate-y-1'
-                }`}
-              >
-                <div className="absolute -top-5 -left-1 z-20">
-                  <TierDie tier={slot.tier} scale={badgeScale * 0.92} previewMode={previewMode} />
-                </div>
-                <div className="relative">
-                  <FoodSprite foodId={slot.foodId} size={foodPx} previewMode={previewMode} />
-                  {slot.frozen && <IceFreezeOverlay />}
-                </div>
-              </button>
+              <>
+                {isSelected && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-1 z-0 rounded-full"
+                    style={{
+                      width: `${foodPx * 0.88}px`,
+                      height: '28px',
+                      background: 'radial-gradient(ellipse at center, rgba(255,232,102,0.72) 0%, rgba(255,210,60,0.06) 78%)',
+                      border: '2.5px solid #FFE234',
+                    }}
+                  />
+                )}
+                <button
+                  type="button"
+                  data-testid={`shop-food-btn-${idx}`}
+                  data-food-target-mode={foodMeta?.targetMode}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    if (!isSingleTargetAffordable) return;
+                    e.preventDefault();
+                    const originX = nx * LOGICAL_CANVAS.width;
+                    const originY = metrics.shopRowY * LOGICAL_CANVAS.height;
+                    setSelection({ kind: 'shop_food', index: idx });
+                    setFoodDrag({
+                      foodIndex: idx,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      originX,
+                      originY,
+                      cursorX: originX,
+                      cursorY: originY,
+                      isDragging: false,
+                      hoveredAllyIdx: null,
+                    });
+                  }}
+                  onClick={() => {
+                    if (isSingleTargetAffordable) return; // Handled cleanly by pointerup (click vs drag)
+                    sfx.play('click');
+                    clearAimingFeedback();
+                    setSelection(isSelected ? { kind: 'none' } : { kind: 'shop_food', index: idx });
+                  }}
+                  aria-label={`商店食物 ${FOOD_CATALOG[slot.foodId].name}${slot.frozen ? ' 已冻结' : ''}`}
+                  className={`relative z-10 flex flex-col items-center justify-center p-1 transition-transform ${
+                    isSelected && !(foodDrag?.foodIndex === idx && foodDrag.isDragging)
+                      ? '-translate-y-2.5 scale-105'
+                      : 'hover:-translate-y-1'
+                  }`}
+                >
+                  <div className="absolute -top-5 -left-1 z-20">
+                    <TierDie tier={slot.tier} scale={badgeScale * 0.92} previewMode={previewMode} />
+                  </div>
+                  <div className="relative">
+                    <FoodSprite foodId={slot.foodId} size={foodPx} previewMode={previewMode} />
+                    {slot.frozen && <IceFreezeOverlay />}
+                  </div>
+                </button>
+              </>
             )}
           </div>
         );
       })}
 
-      {/* OPTIONAL UPGRADE REWARD SLOT (appears after level-up merge) */}
+      {/* 10-DOT PARABOLIC FEEDING ARC SVG OVERLAY (Food stays on stone pad; darkens & magnetically snaps on valid ally hover) */}
+      {arcDots && (
+        <svg
+          data-testid="feed-aim-arc"
+          data-snapped={foodDrag?.hoveredAllyIdx !== null ? '1' : '0'}
+          viewBox={`0 0 ${LOGICAL_CANVAS.width} ${LOGICAL_CANVAS.height}`}
+          className="pointer-events-none absolute inset-0 z-30 h-full w-full"
+          aria-hidden="true"
+        >
+          {arcDots.map((dot, idx) => {
+            const isSnapped = foodDrag?.hoveredAllyIdx !== null;
+            return (
+              <circle
+                key={`aim-dot-${idx}`}
+                cx={dot.x}
+                cy={dot.y}
+                r={dot.r}
+                fill={isSnapped ? '#1E1712' : '#FFFFFF'}
+                stroke={isSnapped ? '#FFF8E8' : '#1E1712'}
+                strokeWidth="2.2"
+              />
+            );
+          })}
+        </svg>
+      )}
+
+      {/* OPTIONAL UPGRADE REWARD SLOT (No rectangular selection box!) */}
       {shopState.rewardSlot && (
         <div
           className="absolute z-10 flex flex-col items-center"
@@ -664,6 +1173,18 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
             transform: 'translate(-50%, -50%)',
           }}
         >
+          {selection.kind === 'reward' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-2 z-0 rounded-full"
+              style={{
+                width: `${petPx * 0.88}px`,
+                height: '30px',
+                background: 'radial-gradient(ellipse at center, rgba(255,232,102,0.72) 0%, rgba(255,210,60,0.06) 78%)',
+                border: '2.5px solid #FFE234',
+              }}
+            />
+          )}
           <button
             type="button"
             draggable
@@ -674,11 +1195,12 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
             }}
             onClick={() => {
               sfx.play('click');
+              clearAimingFeedback();
               setSelection(selection.kind === 'reward' ? { kind: 'none' } : { kind: 'reward' });
             }}
             aria-label={`升星奖励 ${ANIMAL_CATALOG[shopState.rewardSlot.species].name}`}
-            className={`relative flex flex-col items-center justify-center rounded-2xl p-1 transition-transform ${
-              selection.kind === 'reward' ? '-translate-y-2 scale-105 ring-4 ring-[#FFE156]' : 'hover:-translate-y-1'
+            className={`relative z-10 flex flex-col items-center justify-center p-1 transition-transform ${
+              selection.kind === 'reward' ? '-translate-y-2.5 scale-105' : 'hover:-translate-y-1'
             }`}
           >
             <div className="absolute -top-6 z-20 flex items-center gap-0.5 rounded-lg border-2 border-[#111111] bg-[#FFD23F] px-1.5 py-0.5 text-[11px] font-black text-[#26170B]">
@@ -746,23 +1268,15 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           }}
         >
           {selectedTeamPet && selection.kind === 'team' && (
-            <>
-              <div className="sap-hud-badge flex h-14 items-center gap-2 rounded-2xl px-4">
-                <span className="text-base font-black text-[#26170B]">
-                  {ANIMAL_CATALOG[selectedTeamPet.species].name}
-                </span>
-                <span className="text-xs font-bold text-[#6E563B]">
-                  {ANIMAL_CATALOG[selectedTeamPet.species].abilityTag}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleSellSelected(selection.index)}
-                className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#E53935] px-6 shadow-[inset_0_-4px_0_#A61F1C] transition-transform hover:scale-[1.03] active:scale-95 whitespace-nowrap"
-              >
-                <span className="sap-stroke-md text-white text-xl font-black">出售 +{selectedTeamPet.level} 金币</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleSellSelected(selection.index)}
+              className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#E53935] px-7 shadow-[inset_0_-4px_0_#A61F1C] transition-transform hover:scale-[1.03] active:scale-95 whitespace-nowrap"
+            >
+              <span className="sap-stroke-md text-white text-xl font-black">
+                出售 {ANIMAL_CATALOG[selectedTeamPet.species].name} (+{selectedTeamPet.level} 金币)
+              </span>
+            </button>
           )}
 
           {selectedShopPet && selection.kind === 'shop_pet' && (
@@ -797,7 +1311,8 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#46A826] px-6 shadow-[inset_0_-4px_0_#2C7514] transition-transform hover:scale-[1.03] active:scale-95 whitespace-nowrap"
               >
                 <span className="sap-stroke-md text-white text-xl font-black">
-                  投喂 {FOOD_CATALOG[selectedShopFood.foodId].name} ({selectedShopFood.cost}金币)
+                  {FOOD_CATALOG[selectedShopFood.foodId].targetMode === 'auto_all' ? '使用' : '投喂'}{' '}
+                  {FOOD_CATALOG[selectedShopFood.foodId].name} ({selectedShopFood.cost}金币)
                 </span>
               </button>
               <button

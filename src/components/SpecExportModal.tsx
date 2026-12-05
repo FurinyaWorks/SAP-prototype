@@ -60,7 +60,7 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, specCont
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              含全旅程五页真实坐标尺寸、A/B 节奏曲线与实跑 JS 缓动、完整剧本事件/SFX 时间戳、三类迁移边界与诚实原生预算台账（经 Owner 评审后定稿）
+              含五页真实坐标尺寸、Flow &amp; States（含 3×3 命名与五键控制栏候选）、生产能力保留清单、未验证项与诚实原生预算台账（经 Owner 评审后定稿）
             </p>
           </div>
           <button
