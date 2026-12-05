@@ -1,13 +1,6 @@
 import React from 'react';
 import { EquipId, FoodId, PetSpeciesId } from '../data/animals';
-import { GOLDEN_PALETTE } from '../spec/goldenSpec';
-
-interface PetVectorProps {
-  species: PetSpeciesId;
-  facing?: 'right' | 'left';
-  size?: number;
-  hitFlash?: boolean;
-}
+import { DESIGN_METRICS, GOLDEN_PALETTE, PreviewMode, quantizeNativeAlpha } from '../spec/goldenSpec';
 
 /**
  * Hand-crafted Super Auto Pets sticker-style vector primitives for each Turtle Pack animal.
@@ -434,12 +427,27 @@ function renderAnimalGeometry(species: PetSpeciesId): React.ReactNode {
   }
 }
 
+interface PetVectorProps {
+  species: PetSpeciesId;
+  facing?: 'right' | 'left';
+  size?: number;
+  hitFlash?: boolean;
+  previewMode?: PreviewMode;
+  alpha?: number;
+}
+
 export const PetSprite: React.FC<PetVectorProps> = ({
   species,
   facing = 'right',
   size = 104,
   hitFlash = false,
+  previewMode = 'native',
+  alpha = 1,
 }) => {
+  const isNative = previewMode === 'native';
+  // Per-primitive quantized opacity (alpha_step = 32) in Native Constraints Preview (§3.2.3)
+  const effectiveAlpha = isNative ? quantizeNativeAlpha(alpha, 32) : alpha;
+
   return (
     <svg
       width={size}
@@ -451,28 +459,41 @@ export const PetSprite: React.FC<PetVectorProps> = ({
       }}
       aria-hidden="true"
     >
-      {/* Razor-sharp solid white outer sticker contour (pure vector stroke override, zero blur) */}
-      <g className="[&_*]:!stroke-white [&_*]:!fill-white [&_*]:![stroke-width:11px] [&_*]:![stroke-linejoin:round]">
-        {renderAnimalGeometry(species)}
-      </g>
-
-      {/* Main vibrant cartoon animal layer */}
-      <g>{renderAnimalGeometry(species)}</g>
-
-      {/* Silhouette-exact white impact flash */}
-      {hitFlash && (
+      {/* Free outer white sticker halo ONLY in Design Preview (marked UNVERIFIED in Native Preview!) */}
+      {!isNative && (
         <g
-          opacity="0.86"
-          className="[&_*]:!fill-white [&_*]:!stroke-white [&_*]:![stroke-width:4px]"
+          fillOpacity={effectiveAlpha}
+          strokeOpacity={effectiveAlpha}
+          className="[&_*]:!stroke-white [&_*]:!fill-white [&_*]:![stroke-width:11px] [&_*]:![stroke-linejoin:round]"
         >
           {renderAnimalGeometry(species)}
         </g>
       )}
+
+      {/* Main vibrant cartoon animal layer with per-primitive alpha applied */}
+      <g fillOpacity={effectiveAlpha} strokeOpacity={effectiveAlpha}>
+        {renderAnimalGeometry(species)}
+      </g>
+
+      {/* Hit Flash: Native uses independent FlashOverlay soft circle (106025); Design uses silhouette copy */}
+      {hitFlash &&
+        (isNative ? (
+          <ellipse cx="52" cy="52" rx="34" ry="28" fill="#FFFFFF" fillOpacity={Math.min(0.75, effectiveAlpha)} />
+        ) : (
+          <g opacity="0.86" className="[&_*]:!fill-white [&_*]:!stroke-white [&_*]:![stroke-width:4px]">
+            {renderAnimalGeometry(species)}
+          </g>
+        ))}
     </svg>
   );
 };
 
-export const FoodSprite: React.FC<{ foodId: FoodId; size?: number }> = ({ foodId, size = 94 }) => {
+export const FoodSprite: React.FC<{ foodId: FoodId; size?: number; previewMode?: PreviewMode }> = ({
+  foodId,
+  size = 94,
+  previewMode = 'native',
+}) => {
+  const isNative = previewMode === 'native';
   const renderFood = () => {
     switch (foodId) {
       case 'pickle':
@@ -541,9 +562,11 @@ export const FoodSprite: React.FC<{ foodId: FoodId; size?: number }> = ({ foodId
 
   return (
     <svg width={size} height={size} viewBox="0 0 100 94" className="overflow-visible select-none" aria-hidden="true">
-      <g className="[&_*]:!stroke-white [&_*]:!fill-white [&_*]:![stroke-width:11px] [&_*]:![stroke-linejoin:round]">
-        {renderFood()}
-      </g>
+      {!isNative && (
+        <g className="[&_*]:!stroke-white [&_*]:!fill-white [&_*]:![stroke-width:11px] [&_*]:![stroke-linejoin:round]">
+          {renderFood()}
+        </g>
+      )}
       <g>{renderFood()}</g>
     </svg>
   );
@@ -580,8 +603,13 @@ export const EquipSticker: React.FC<{ equip: EquipId; scale?: number }> = ({ equ
   );
 };
 
-export const TierDie: React.FC<{ tier: 1 | 2 | 3 | 4 | 5 | 6; scale?: number }> = ({ tier, scale = 1 }) => {
+export const TierDie: React.FC<{ tier: 1 | 2 | 3 | 4 | 5 | 6; scale?: number; previewMode?: PreviewMode }> = ({
+  tier,
+  scale = 1,
+  previewMode = 'native',
+}) => {
   const size = Math.round(35 * scale);
+  const isNative = previewMode === 'native';
   const pipsMap: Record<number, Array<[number, number]>> = {
     1: [[16, 16]],
     2: [
@@ -618,8 +646,10 @@ export const TierDie: React.FC<{ tier: 1 | 2 | 3 | 4 | 5 | 6; scale?: number }> 
 
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" className="overflow-visible select-none" aria-label={`Tier ${tier}`}>
-      <rect x="1.5" y="1.5" width="29" height="29" rx="6.5" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="4.5" />
-      <rect x="2.5" y="2.5" width="27" height="27" rx="5.5" fill="#FFFFFF" stroke="#111111" strokeWidth="2.8" />
+      {!isNative && (
+        <rect x="1.5" y="1.5" width="29" height="29" rx="6.5" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="4.5" />
+      )}
+      <rect x="2.5" y="2.5" width="27" height="27" rx={isNative ? 3 : 5.5} fill="#FFFFFF" stroke="#111111" strokeWidth="2.8" />
       {pipsMap[tier].map(([cx, cy], i) => (
         <circle key={i} cx={cx} cy={cy} r="2.6" fill="#111111" />
       ))}
@@ -627,10 +657,11 @@ export const TierDie: React.FC<{ tier: 1 | 2 | 3 | 4 | 5 | 6; scale?: number }> 
   );
 };
 
-export const LevelPips: React.FC<{ level: 1 | 2 | 3; exp: number; scale?: number }> = ({
+export const LevelPips: React.FC<{ level: 1 | 2 | 3; exp: number; scale?: number; alpha?: number }> = ({
   level,
   exp,
   scale = 1,
+  alpha = 1,
 }) => {
   const maxPips = level === 1 ? 2 : 3;
   const filled = level === 3 ? 3 : Math.min(maxPips, exp);
@@ -638,7 +669,7 @@ export const LevelPips: React.FC<{ level: 1 | 2 | 3; exp: number; scale?: number
   return (
     <div
       className="flex flex-col items-start pointer-events-none select-none leading-none"
-      style={{ transform: `scale(${scale})`, transformOrigin: 'bottom center' }}
+      style={{ transform: `scale(${scale})`, transformOrigin: 'bottom center', opacity: alpha }}
     >
       <span className="sap-stroke-sm text-white font-black text-[15px] tracking-tight mb-0.5">
         Lvl<span className="text-[19px] text-[#FFD34E] ml-0.5">{level}</span>
@@ -658,29 +689,36 @@ export const LevelPips: React.FC<{ level: 1 | 2 | 3; exp: number; scale?: number
   );
 };
 
-export const StatBadges: React.FC<{ atk: number; hp: number; scale?: number }> = ({
-  atk,
-  hp,
-  scale = 1,
-}) => {
-  const badgeW = Math.round(44 * scale);
-  const badgeH = Math.round(42 * scale);
-  const fontSize = Math.round(21 * scale);
+export const StatBadges: React.FC<{
+  atk: number;
+  hp: number;
+  scale?: number;
+  previewMode?: PreviewMode;
+  alpha?: number;
+}> = ({ atk, hp, scale = 1, previewMode = 'native', alpha = 1 }) => {
+  const isNative = previewMode === 'native';
+  const badgeW = Math.round(DESIGN_METRICS.shop.badgeBaseW * scale);
+  const badgeH = Math.round(DESIGN_METRICS.shop.badgeBaseH * scale);
+  const fontSize = Math.round(DESIGN_METRICS.shop.badgeBaseFontPx * scale);
+  const effectiveAlpha = isNative ? quantizeNativeAlpha(alpha, 32) : alpha;
 
   return (
-    <div className="flex items-center justify-center gap-1.5 pointer-events-none select-none">
-      {/* Attack Gray Faceted Shield / Fist Badge */}
+    <div
+      className="flex items-center justify-center gap-1.5 pointer-events-none select-none"
+      style={{ opacity: effectiveAlpha }}
+    >
+      {/* Attack Badge (Native ref: 110018 Attack Fist / Stone Shield) */}
       <div className="relative flex items-center justify-center" style={{ width: badgeW, height: badgeH }}>
         <svg viewBox="0 0 42 40" className="absolute inset-0 h-full w-full overflow-visible">
-          {/* White outer sticker outline */}
-          <path
-            d="M8 7 L34 7 L37 22 L21 36 L5 22 Z"
-            fill="#FFFFFF"
-            stroke="#FFFFFF"
-            strokeWidth="7.5"
-            strokeLinejoin="round"
-          />
-          {/* Main stone-gray shield */}
+          {!isNative && (
+            <path
+              d="M8 7 L34 7 L37 22 L21 36 L5 22 Z"
+              fill="#FFFFFF"
+              stroke="#FFFFFF"
+              strokeWidth="7.5"
+              strokeLinejoin="round"
+            />
+          )}
           <path
             d="M8 7 L34 7 L37 22 L21 36 L5 22 Z"
             fill={GOLDEN_PALETTE.attackShieldFill}
@@ -688,7 +726,6 @@ export const StatBadges: React.FC<{ atk: number; hp: number; scale?: number }> =
             strokeWidth="3.2"
             strokeLinejoin="round"
           />
-          {/* Top facet highlight */}
           <path d="M11 10 L31 10 L33 17 L9 17 Z" fill={GOLDEN_PALETTE.attackShieldLight} opacity="0.65" />
         </svg>
         <span
@@ -699,18 +736,18 @@ export const StatBadges: React.FC<{ atk: number; hp: number; scale?: number }> =
         </span>
       </div>
 
-      {/* Health Plump Red Heart Badge */}
+      {/* Health Heart Badge (Native ref: 103102 Heart) */}
       <div className="relative flex items-center justify-center" style={{ width: badgeW, height: badgeH }}>
         <svg viewBox="0 0 42 40" className="absolute inset-0 h-full w-full overflow-visible">
-          {/* White outer sticker outline */}
-          <path
-            d="M21 36 C16 32, 4 24, 4 14 C4 7.5, 9.5 4, 15 5 C18 5.6, 20 7.6, 21 9.5 C22 7.6, 24 5.6, 27 5 C32.5 4, 38 7.5, 38 14 C38 24, 26 32, 21 36 Z"
-            fill="#FFFFFF"
-            stroke="#FFFFFF"
-            strokeWidth="7.5"
-            strokeLinejoin="round"
-          />
-          {/* Main red heart */}
+          {!isNative && (
+            <path
+              d="M21 36 C16 32, 4 24, 4 14 C4 7.5, 9.5 4, 15 5 C18 5.6, 20 7.6, 21 9.5 C22 7.6, 24 5.6, 27 5 C32.5 4, 38 7.5, 38 14 C38 24, 26 32, 21 36 Z"
+              fill="#FFFFFF"
+              stroke="#FFFFFF"
+              strokeWidth="7.5"
+              strokeLinejoin="round"
+            />
+          )}
           <path
             d="M21 36 C16 32, 4 24, 4 14 C4 7.5, 9.5 4, 15 5 C18 5.6, 20 7.6, 21 9.5 C22 7.6, 24 5.6, 27 5 C32.5 4, 38 7.5, 38 14 C38 24, 26 32, 21 36 Z"
             fill={GOLDEN_PALETTE.healthHeartFill}
@@ -718,7 +755,6 @@ export const StatBadges: React.FC<{ atk: number; hp: number; scale?: number }> =
             strokeWidth="3.2"
             strokeLinejoin="round"
           />
-          {/* Heart highlight gloss */}
           <ellipse cx="13" cy="13" rx="3.5" ry="2.2" transform="rotate(-25 13 13)" fill={GOLDEN_PALETTE.healthHeartLight} />
         </svg>
         <span

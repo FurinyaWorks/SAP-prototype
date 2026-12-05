@@ -1,17 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, X } from 'lucide-react';
-import { buildGoldenSpec, PaceConfig } from '../spec/goldenSpec';
+import { Check, Copy, Download, FileWarning, X } from 'lucide-react';
+import { buildGoldenSpec, GoldenSpecContext } from '../spec/goldenSpec';
 
 interface SpecExportModalProps {
   open: boolean;
-  config: PaceConfig;
+  specContext: GoldenSpecContext;
   onClose: () => void;
 }
 
-export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, config, onClose }) => {
+export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, specContext, onClose }) => {
   const [copied, setCopied] = useState(false);
 
-  const jsonText = useMemo(() => JSON.stringify(buildGoldenSpec(config), null, 2), [config]);
+  const jsonText = useMemo(() => JSON.stringify(buildGoldenSpec(specContext), null, 2), [specContext]);
 
   if (!open) return null;
 
@@ -21,7 +21,6 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, config, 
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Fallback textarea copy if clipboard API is restricted inside iframe
       const ta = document.createElement('textarea');
       ta.value = jsonText;
       document.body.appendChild(ta);
@@ -38,7 +37,7 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, config, 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sap-golden-spec.json';
+    a.download = 'sap-golden-spec-draft.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -48,14 +47,20 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, config, 
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="导出 Golden Spec JSON"
+      aria-label="导出 Draft Golden Spec JSON"
     >
-      <div className="flex max-h-[86vh] w-full max-w-[740px] flex-col rounded-2xl border border-slate-600 bg-[#18202b] text-slate-100 shadow-2xl">
+      <div className="flex max-h-[86vh] w-full max-w-[780px] flex-col rounded-2xl border border-slate-600 bg-[#18202b] text-slate-100 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-700 px-5 py-3.5">
           <div>
-            <h2 className="text-base font-bold text-white">Golden Spec JSON 规格导出</h2>
-            <p className="text-xs text-slate-400">
-              包含色板、四页归一化布局比例、字号/徽章缩放及 PACES 毫秒与缓动参数，可直接迁移回 turtle_layout.mjs 与 juice.lua
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-white">Draft Golden Spec JSON 导出</h2>
+              <span className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                <FileWarning className="h-3 w-3" />
+                STATUS: DRAFT · PASS 1
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-400">
+              与四页实际渲染尺寸、中心原点千星坐标换算、A/B 节奏预设、真实 JS 缓动公式及原生预算估算严格同源（需 Owner 评审后定稿）
             </p>
           </div>
           <button
@@ -90,7 +95,7 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, config, 
             className="flex items-center gap-1.5 rounded-lg bg-[#FF7913] px-4 py-2 text-xs font-bold text-white hover:bg-[#ff8a2e] whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
-            下载 sap-golden-spec.json
+            下载 sap-golden-spec-draft.json
           </button>
         </div>
       </div>

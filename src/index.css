@@ -69,6 +69,23 @@
     0 2px 0 rgba(17, 17, 17, 0.25);
 }
 
+/* Native Constraints Preview: single black frame + plate (107268), removing free white outer ring & multi-shadow */
+.sap-native-mode .sap-orange-btn {
+  box-shadow: inset 0 -4px 0 #d95d08;
+}
+
+.sap-native-mode .sap-orange-btn:active:not(:disabled) {
+  box-shadow: inset 0 -2px 0 #c24f04;
+}
+
+.sap-native-mode .sap-hud-badge {
+  box-shadow: none;
+}
+
+.sap-native-mode .sap-icon-btn {
+  box-shadow: inset 0 -2px 0 #cf5d07;
+}
+
 /* Top-right compact orange icon button */
 .sap-icon-btn {
   background-color: #f47a18;
