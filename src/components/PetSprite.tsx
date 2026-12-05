@@ -617,9 +617,9 @@ export const TierDie: React.FC<{ tier: 1 | 2 | 3 | 4 | 5 | 6; scale?: number; pr
       [22, 22],
     ],
     3: [
-      [10, 10],
+      [9.5, 9.5],
       [16, 16],
-      [22, 22],
+      [22.5, 22.5],
     ],
     4: [
       [10, 10],
@@ -628,30 +628,39 @@ export const TierDie: React.FC<{ tier: 1 | 2 | 3 | 4 | 5 | 6; scale?: number; pr
       [22, 22],
     ],
     5: [
-      [10, 10],
-      [22, 10],
+      [9.5, 9.5],
+      [22.5, 9.5],
       [16, 16],
-      [10, 22],
-      [22, 22],
+      [9.5, 22.5],
+      [22.5, 22.5],
     ],
     6: [
-      [10, 9],
-      [22, 9],
+      [10, 8.8],
+      [22, 8.8],
       [10, 16],
       [22, 16],
-      [10, 23],
-      [22, 23],
+      [10, 23.2],
+      [22, 23.2],
     ],
   };
 
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" className="overflow-visible select-none" aria-label={`Tier ${tier}`}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      className="overflow-visible select-none"
+      style={{ colorScheme: 'light' }}
+      aria-label={`Tier ${tier}`}
+    >
       {!isNative && (
         <rect x="1.5" y="1.5" width="29" height="29" rx="6.5" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="4.5" />
       )}
-      <rect x="2.5" y="2.5" width="27" height="27" rx={isNative ? 3 : 5.5} fill="#FFFFFF" stroke="#111111" strokeWidth="2.8" />
+      {/* Explicit white die face with subtle warm shading so pips always pop even under bright or dark surroundings */}
+      <rect x="2.5" y="2.5" width="27" height="27" rx={isNative ? 4 : 5.5} fill="#FFFFFF" stroke="#111111" strokeWidth="2.8" />
+      <rect x="4.5" y="4.5" width="23" height="23" rx={isNative ? 2.5 : 3.5} fill="#FFFDF7" />
       {pipsMap[tier].map(([cx, cy], i) => (
-        <circle key={i} cx={cx} cy={cy} r="2.6" fill="#111111" />
+        <circle key={i} cx={cx} cy={cy} r="3.1" fill="#111111" />
       ))}
     </svg>
   );
@@ -671,7 +680,7 @@ export const LevelPips: React.FC<{ level: 1 | 2 | 3; exp: number; scale?: number
       className="flex flex-col items-start pointer-events-none select-none leading-none"
       style={{ transform: `scale(${scale})`, transformOrigin: 'bottom center', opacity: alpha }}
     >
-      <span className="sap-stroke-sm text-white font-black text-[15px] tracking-tight mb-0.5">
+      <span className="sap-stroke-num text-white font-black text-[15px] tracking-tight mb-0.5">
         Lvl<span className="text-[19px] text-[#FFD34E] ml-0.5">{level}</span>
       </span>
       <div className="flex items-center gap-[3px]">
@@ -699,12 +708,14 @@ export const StatBadges: React.FC<{
   const isNative = previewMode === 'native';
   const badgeW = Math.round(DESIGN_METRICS.shop.badgeBaseW * scale);
   const badgeH = Math.round(DESIGN_METRICS.shop.badgeBaseH * scale);
-  const fontSize = Math.round(DESIGN_METRICS.shop.badgeBaseFontPx * scale);
+  const baseFont = DESIGN_METRICS.shop.badgeBaseFontPx * scale;
+  const atkFontSize = Math.round(atk >= 100 ? baseFont * 0.74 : atk >= 10 ? baseFont * 0.94 : baseFont);
+  const hpFontSize = Math.round(hp >= 100 ? baseFont * 0.74 : hp >= 10 ? baseFont * 0.94 : baseFont);
   const effectiveAlpha = isNative ? quantizeNativeAlpha(alpha, 32) : alpha;
 
   return (
     <div
-      className="flex items-center justify-center gap-1.5 pointer-events-none select-none"
+      className="flex items-center justify-center gap-1 pointer-events-none select-none"
       style={{ opacity: effectiveAlpha }}
     >
       {/* Attack Badge (Native ref: 110018 Attack Fist / Stone Shield) */}
@@ -729,8 +740,8 @@ export const StatBadges: React.FC<{
           <path d="M11 10 L31 10 L33 17 L9 17 Z" fill={GOLDEN_PALETTE.attackShieldLight} opacity="0.65" />
         </svg>
         <span
-          className="relative z-10 sap-stroke-sm text-white font-black tabular-nums leading-none"
-          style={{ fontSize }}
+          className="relative z-10 sap-stroke-num text-white font-black tabular-nums leading-none"
+          style={{ fontSize: atkFontSize }}
         >
           {atk}
         </span>
@@ -758,8 +769,8 @@ export const StatBadges: React.FC<{
           <ellipse cx="13" cy="13" rx="3.5" ry="2.2" transform="rotate(-25 13 13)" fill={GOLDEN_PALETTE.healthHeartLight} />
         </svg>
         <span
-          className="relative z-10 sap-stroke-sm text-white font-black tabular-nums leading-none"
-          style={{ fontSize }}
+          className="relative z-10 sap-stroke-num text-white font-black tabular-nums leading-none"
+          style={{ fontSize: hpFontSize }}
         >
           {hp}
         </span>

@@ -18,6 +18,7 @@ export interface ShopPetSlot {
   tier: 1 | 2 | 3 | 4 | 5 | 6;
   cost: number;
   frozen: boolean;
+  isReward?: boolean;
 }
 
 export interface ShopFoodSlot {
@@ -35,8 +36,9 @@ export interface ShopState {
   maxWins: number;
   turn: number;
   team: Array<TeamPet | null>; // Always length 5 (index 0 = left/back, index 4 = right/frontline)
-  shopPets: Array<ShopPetSlot | null>; // Always length 4
+  shopPets: Array<ShopPetSlot | null>; // Always length 5 (supports up to 5 shop pets)
   shopFoods: Array<ShopFoodSlot | null>; // Always length 2
+  rewardSlot: ShopPetSlot | null; // Optional level-up reward slot on lower road far right
   rollCounter: number;
 }
 
@@ -68,54 +70,76 @@ const PET_POOL_BY_ROLL: PetSpeciesId[] = [
   'shark',
 ];
 
+const REWARD_POOL: PetSpeciesId[] = ['mammoth', 'eagle', 'shark', 'turkey'];
+
 const FOOD_POOL_BY_ROLL: FoodId[] = ['pickle', 'canned_food', 'apple', 'melon', 'garlic', 'honey'];
 
 export function createInitialShopState(): ShopState {
-  // Strictly mirrors the attached Steam Super Auto Pets shop screenshot composition
+  // Mirrors Steam SAP shop composition with 5-pet lower road capacity + 7/10 arena progress
   return {
     gold: 9,
     hearts: 5,
-    wins: 6,
+    wins: 7,
     maxWins: 10,
-    turn: 5,
+    turn: 9,
     team: [
-      { uid: 't-1', species: 'lizard', atk: 2, hp: 5, level: 1, exp: 1, equip: 'honey' },
-      { uid: 't-2', species: 'whale', atk: 3, hp: 8, level: 1, exp: 0, equip: 'none' },
-      { uid: 't-3', species: 'giraffe', atk: 4, hp: 8, level: 2, exp: 1, equip: 'none' },
-      { uid: 't-4', species: 'eagle', atk: 7, hp: 6, level: 1, exp: 0, equip: 'none' },
-      { uid: 't-5', species: 'cricket', atk: 8, hp: 15, level: 1, exp: 1, equip: 'none' },
+      { uid: 't-1', species: 'lizard', atk: 4, hp: 7, level: 1, exp: 1, equip: 'honey' },
+      { uid: 't-2', species: 'whale', atk: 6, hp: 12, level: 1, exp: 0, equip: 'none' },
+      { uid: 't-3', species: 'giraffe', atk: 12, hp: 18, level: 2, exp: 1, equip: 'none' },
+      { uid: 't-4', species: 'eagle', atk: 16, hp: 14, level: 1, exp: 0, equip: 'garlic' },
+      { uid: 't-5', species: 'cricket', atk: 24, hp: 32, level: 2, exp: 0, equip: 'melon' },
     ],
     shopPets: [
       { uid: 'sp-1', species: 'rooster', atk: 5, hp: 3, tier: 4, cost: 3, frozen: true },
       { uid: 'sp-2', species: 'blowfish', atk: 3, hp: 5, tier: 3, cost: 3, frozen: false },
       { uid: 'sp-3', species: 'duck', atk: 2, hp: 3, tier: 1, cost: 3, frozen: false },
-      null,
+      { uid: 'sp-4', species: 'giraffe', atk: 4, hp: 8, tier: 3, cost: 3, frozen: false },
+      { uid: 'sp-5', species: 'hippo', atk: 12, hp: 15, tier: 4, cost: 3, frozen: false },
     ],
     shopFoods: [
       { uid: 'sf-1', foodId: 'pickle', tier: 3, cost: 3, frozen: false },
       { uid: 'sf-2', foodId: 'canned_food', tier: 4, cost: 3, frozen: false },
     ],
+    rewardSlot: null,
     rollCounter: 1,
   };
 }
 
-export function applyExpUpgrade(pet: TeamPet, addExp = 1): TeamPet {
+export function applyExpUpgrade(pet: TeamPet, addExp = 1): { pet: TeamPet; leveledUp: boolean } {
   let level = pet.level;
   let exp = pet.exp + addExp;
   let atk = pet.atk + 1;
   let hp = pet.hp + 1;
+  let leveledUp = false;
   if (level === 1 && exp >= 2) {
     level = 2;
     exp = exp - 2;
     atk += 1;
     hp += 1;
+    leveledUp = true;
   } else if (level === 2 && exp >= 3) {
     level = 3;
     exp = 0;
     atk += 2;
     hp += 2;
+    leveledUp = true;
   }
-  return { ...pet, level, exp, atk, hp };
+  return { pet: { ...pet, level, exp, atk, hp }, leveledUp };
+}
+
+function makeRewardPet(rollCounter: number): ShopPetSlot {
+  const species = REWARD_POOL[rollCounter % REWARD_POOL.length];
+  const meta = ANIMAL_CATALOG[species];
+  return {
+    uid: `rw-${rollCounter}-${Date.now()}`,
+    species,
+    atk: meta.baseAtk,
+    hp: meta.baseHp,
+    tier: meta.tier,
+    cost: 0,
+    frozen: false,
+    isReward: true,
+  };
 }
 
 export function rerollShop(state: ShopState): ShopActionResult {
@@ -202,7 +226,6 @@ export function buyShopPet(state: ShopState, shopIndex: number, targetTeamIndex?
   let resolvedIdx = targetTeamIndex;
 
   if (resolvedIdx === undefined) {
-    // Prefer merging into same species if team is full, otherwise first empty slot
     const emptyIdx = team.findIndex((p) => p === null);
     const sameIdx = team.findIndex((p) => p !== null && p.species === slot.species && p.level < 3);
     if (emptyIdx !== -1) {
@@ -214,10 +237,15 @@ export function buyShopPet(state: ShopState, shopIndex: number, targetTeamIndex?
     }
   }
 
+  let rewardSlot = state.rewardSlot;
   const existing = team[resolvedIdx];
   if (existing) {
     if (existing.species === slot.species && existing.level < 3) {
-      team[resolvedIdx] = applyExpUpgrade(existing, 1);
+      const upgraded = applyExpUpgrade(existing, 1);
+      team[resolvedIdx] = upgraded.pet;
+      if (upgraded.leveledUp && !rewardSlot) {
+        rewardSlot = makeRewardPet(state.rollCounter + 1);
+      }
     } else {
       return { state, ok: false, error: 'TEAM_FULL', message: '该位置已有其他宠物' };
     }
@@ -243,8 +271,51 @@ export function buyShopPet(state: ShopState, shopIndex: number, targetTeamIndex?
       gold: state.gold - slot.cost,
       team,
       shopPets,
+      rewardSlot,
     },
     message: existing ? '合并升星！' : '购买成功',
+  };
+}
+
+export function claimRewardPet(state: ShopState, targetTeamIndex?: number): ShopActionResult {
+  const slot = state.rewardSlot;
+  if (!slot) {
+    return { state, ok: false, error: 'EMPTY_SLOT', message: '暂无升星奖励' };
+  }
+
+  const team = [...state.team];
+  let resolvedIdx = targetTeamIndex;
+  if (resolvedIdx === undefined) {
+    const emptyIdx = team.findIndex((p) => p === null);
+    const sameIdx = team.findIndex((p) => p !== null && p.species === slot.species && p.level < 3);
+    if (emptyIdx !== -1) resolvedIdx = emptyIdx;
+    else if (sameIdx !== -1) resolvedIdx = sameIdx;
+    else return { state, ok: false, error: 'TEAM_FULL', message: '阵容已满！请先腾出空位' };
+  }
+
+  const existing = team[resolvedIdx];
+  if (existing) {
+    if (existing.species === slot.species && existing.level < 3) {
+      team[resolvedIdx] = applyExpUpgrade(existing, 1).pet;
+    } else {
+      return { state, ok: false, error: 'TEAM_FULL', message: '该位置已有其他宠物' };
+    }
+  } else {
+    team[resolvedIdx] = {
+      uid: `team-${slot.uid}`,
+      species: slot.species,
+      atk: slot.atk,
+      hp: slot.hp,
+      level: 1,
+      exp: 0,
+      equip: 'none',
+    };
+  }
+
+  return {
+    ok: true,
+    state: { ...state, team, rewardSlot: null },
+    message: '已领取高阶奖励！',
   };
 }
 
@@ -261,7 +332,6 @@ export function buyShopFood(state: ShopState, foodIndex: number, targetTeamIndex
 
   let idx = targetTeamIndex;
   if (idx === undefined || !team[idx]) {
-    // Pick frontline pet (rightmost non-null) by default
     for (let i = team.length - 1; i >= 0; i--) {
       if (team[i]) {
         idx = i;
@@ -324,7 +394,7 @@ export function swapOrMergeTeamSlots(state: ShopState, fromIdx: number, toIdx: n
   const toPet = team[toIdx];
 
   if (toPet && toPet.species === fromPet.species && toPet.level < 3) {
-    team[toIdx] = applyExpUpgrade(
+    const upgraded = applyExpUpgrade(
       {
         ...toPet,
         atk: Math.max(toPet.atk, fromPet.atk),
@@ -332,8 +402,10 @@ export function swapOrMergeTeamSlots(state: ShopState, fromIdx: number, toIdx: n
       },
       1
     );
+    team[toIdx] = upgraded.pet;
     team[fromIdx] = null;
-    return { ok: true, state: { ...state, team }, message: '合并升级！' };
+    const rewardSlot = upgraded.leveledUp && !state.rewardSlot ? makeRewardPet(state.rollCounter + 1) : state.rewardSlot;
+    return { ok: true, state: { ...state, team, rewardSlot }, message: '合并升级！' };
   }
 
   team[toIdx] = fromPet;

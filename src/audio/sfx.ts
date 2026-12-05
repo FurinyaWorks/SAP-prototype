@@ -1,4 +1,5 @@
-// Pure Web Audio API cartoon sound synthesizer + Miliastra 2-Channel Semantic Audio Arbiter (§3.2.6)
+// Pure Web Audio API cartoon sound synthesizer + Miliastra 2-Channel Semantic Audio Arbiter
+// Note: Web Audio synthesis is placeholder only (UI_MOCK_ONLY) — does not replicate Miliastra asset timbre.
 
 export type SfxKind =
   | 'hop'
@@ -37,6 +38,7 @@ export type SemanticAudioCategory =
   | 'victory'
   | 'defeat'
   | 'draw'
+  | 'motion'
   | 'ui';
 
 export interface SemanticAudioRule {
@@ -44,14 +46,11 @@ export interface SemanticAudioRule {
   priority: number;
   cooldownMs: number;
   protectMs: number;
-  refDurationMs: number; // Production Miliastra asset duration reference (distinct from placeholder Web Audio synth duration)
+  refDurationMs: number;
   isSettlement?: boolean;
   isCombat?: boolean;
 }
 
-/**
- * Exact production 2-channel semantic audio contract (§3.2.6, post PR #146).
- */
 export const PRODUCTION_AUDIO_CONTRACT: Record<SemanticAudioCategory, SemanticAudioRule> = {
   hit_light: { semantic: 'hit_light', priority: 6, cooldownMs: 120, protectMs: 96, refDurationMs: 501, isCombat: true },
   hit_heavy: { semantic: 'hit_heavy', priority: 6, cooldownMs: 140, protectMs: 110, refDurationMs: 501, isCombat: true },
@@ -65,6 +64,7 @@ export const PRODUCTION_AUDIO_CONTRACT: Record<SemanticAudioCategory, SemanticAu
   victory: { semantic: 'victory', priority: 9, cooldownMs: 450, protectMs: 320, refDurationMs: 1977, isSettlement: true },
   defeat: { semantic: 'defeat', priority: 9, cooldownMs: 450, protectMs: 320, refDurationMs: 6004, isSettlement: true },
   draw: { semantic: 'draw', priority: 9, cooldownMs: 450, protectMs: 240, refDurationMs: 6211, isSettlement: true },
+  motion: { semantic: 'motion', priority: 1, cooldownMs: 90, protectMs: 30, refDurationMs: 140 },
   ui: { semantic: 'ui', priority: 2, cooldownMs: 40, protectMs: 40, refDurationMs: 160 },
 };
 
@@ -98,6 +98,10 @@ export function mapSfxToSemantic(kind: SfxKind): SemanticAudioCategory {
       return 'defeat';
     case 'draw':
       return 'draw';
+    case 'windup':
+    case 'shift':
+    case 'hop':
+      return 'motion';
     default:
       return 'ui';
   }
@@ -125,6 +129,7 @@ export interface ArbitrationDecision {
     | 'dropped_settlement_protection'
     | 'dropped_channels_busy'
     | 'dropped_batch_dedup';
+  voiceId?: number;
   preemptedVoiceId?: number;
   semantic: SemanticAudioCategory;
 }
@@ -139,9 +144,6 @@ export interface AudioArbiterSnapshot {
   lastDecision: string;
 }
 
-/**
- * Pure, deterministic 2-Channel Semantic Audio Arbiter (wall-clock ms, independent of battle speed).
- */
 export class SemanticAudioArbiter {
   public readonly maxChannels = 2;
   private enabled = true;
@@ -173,22 +175,18 @@ export class SemanticAudioArbiter {
     this.voices = this.voices.filter((v) => v.endsAtMs > nowMs);
   }
 
-  public request(
-    kind: SfxKind,
-    nowMs: number,
-    options?: { isMeleeSource?: boolean }
-  ): ArbitrationDecision {
+  public request(kind: SfxKind, nowMs: number, options?: { isMeleeSource?: boolean }): ArbitrationDecision {
     const semantic = mapSfxToSemantic(kind);
     const rule = PRODUCTION_AUDIO_CONTRACT[semantic];
     this.pruneExpired(nowMs);
 
     if (!this.enabled) {
+      const voiceId = this.nextVoiceId++;
       this.acceptedCount += 1;
       this.lastDecision = `${semantic} (unconstrained)`;
-      return { accepted: true, reason: 'accepted_bypass', semantic };
+      return { accepted: true, reason: 'accepted_bypass', voiceId, semantic };
     }
 
-    // Rule: Standard melee clash suppresses redundant hurt / faint SFX within the melee hit window
     if (
       options?.isMeleeSource &&
       (semantic === 'hurt_independent' || semantic === 'faint_non_melee') &&
@@ -199,7 +197,6 @@ export class SemanticAudioArbiter {
       return { accepted: false, reason: 'dropped_melee_suppression', semantic };
     }
 
-    // Rule: Same semantic cooldown (real elapsed wall-clock ms, NOT battle speed)
     const lastAt = this.lastPlayedBySemantic.get(semantic);
     if (lastAt !== undefined && nowMs - lastAt < rule.cooldownMs) {
       this.droppedCount += 1;
@@ -207,24 +204,20 @@ export class SemanticAudioArbiter {
       return { accepted: false, reason: 'dropped_cooldown', semantic };
     }
 
-    // Rule: Check settlement 800ms protection window against equal/lower priority preemption
     const activeSettlement = this.voices.find(
       (v) => v.isSettlement && nowMs - v.startedAtMs < SETTLEMENT_PROTECTION_WINDOW_MS
     );
 
-    // Free channel available? (Combat and Settlement can coexist on the 2 channels)
     if (this.voices.length < this.maxChannels) {
-      this.allocateVoice(kind, rule, nowMs);
+      const voiceId = this.allocateVoice(kind, rule, nowMs);
       this.acceptedCount += 1;
       this.lastDecision = `play ${semantic} (ch ${this.voices.length}/${this.maxChannels})`;
-      return { accepted: true, reason: 'accepted_free_channel', semantic };
+      return { accepted: true, reason: 'accepted_free_channel', voiceId, semantic };
     }
 
-    // Both channels busy -> find best preemptable victim
     let victimIdx = -1;
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
-      // Settlement protection window blocks equal/lower priority preemption
       if (v.isSettlement && nowMs - v.startedAtMs < SETTLEMENT_PROTECTION_WINDOW_MS && rule.priority <= v.priority) {
         continue;
       }
@@ -250,22 +243,19 @@ export class SemanticAudioArbiter {
     }
 
     const [removed] = this.voices.splice(victimIdx, 1);
-    this.allocateVoice(kind, rule, nowMs);
+    const voiceId = this.allocateVoice(kind, rule, nowMs);
     this.acceptedCount += 1;
     this.preemptedCount += 1;
     this.lastDecision = `preempt ${removed.semantic} -> ${semantic}`;
     return {
       accepted: true,
       reason: 'accepted_preempted_voice',
+      voiceId,
       preemptedVoiceId: removed.id,
       semantic,
     };
   }
 
-  /**
-   * Same-batch combat deduplication & priority arbitration (§3.2.6):
-   * At most 1 combat SFX plays per simultaneous batch; settlement SFX may coexist with combat SFX.
-   */
   public arbitrateBatch(
     items: Array<{ kind: SfxKind; isMeleeSource?: boolean }>,
     nowMs: number
@@ -284,7 +274,6 @@ export class SemanticAudioArbiter {
 
     const results: Array<{ kind: SfxKind; decision: ArbitrationDecision }> = [];
 
-    // Deduplicate combat batch by semantic and pick highest priority (at most 1 succeeds)
     const seenCombat = new Set<SemanticAudioCategory>();
     const uniqueCombat = combatItems
       .filter((it) => {
@@ -315,7 +304,6 @@ export class SemanticAudioArbiter {
       results.push({ kind: item.kind, decision });
     }
 
-    // Settlement SFX allowed to coexist with combat SFX
     for (const item of settlementItems) {
       const decision = this.request(item.kind, nowMs);
       results.push({ kind: item.kind, decision });
@@ -329,13 +317,14 @@ export class SemanticAudioArbiter {
     return results;
   }
 
-  private allocateVoice(kind: SfxKind, rule: SemanticAudioRule, nowMs: number) {
+  private allocateVoice(kind: SfxKind, rule: SemanticAudioRule, nowMs: number): number {
     if (rule.semantic === 'hit_light' || rule.semantic === 'hit_heavy') {
       this.lastMeleeHitAtMs = nowMs;
     }
     this.lastPlayedBySemantic.set(rule.semantic, nowMs);
+    const id = this.nextVoiceId++;
     this.voices.push({
-      id: this.nextVoiceId++,
+      id,
       semantic: rule.semantic,
       kind,
       priority: rule.priority,
@@ -344,6 +333,7 @@ export class SemanticAudioArbiter {
       endsAtMs: nowMs + rule.refDurationMs,
       isSettlement: Boolean(rule.isSettlement),
     });
+    return id;
   }
 
   public getSnapshot(nowMs: number): AudioArbiterSnapshot {
@@ -360,11 +350,17 @@ export class SemanticAudioArbiter {
   }
 }
 
-class SoundEngine {
+export interface StoppableAudioHandle {
+  stop: () => void;
+  disconnect: () => void;
+}
+
+export class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private volume = 0.7;
-  private activeNodes = new Set<AudioScheduledSourceNode>();
+  /** Maps semantic voiceId -> active Web Audio nodes so logical preemption physically stops preempted sound! */
+  private nodesByVoiceId = new Map<number, Set<StoppableAudioHandle>>();
   public readonly arbiter = new SemanticAudioArbiter();
 
   private nowMs(): number {
@@ -400,20 +396,25 @@ class SoundEngine {
     return this.muted;
   }
 
-  public setVolume(volume: number) {
-    this.volume = Math.max(0, Math.min(1, volume));
-  }
-
-  public getVolume() {
-    return this.volume;
-  }
-
   public setArbitrationEnabled(enabled: boolean) {
     this.arbiter.setEnabled(enabled);
   }
 
-  public stopAll() {
-    for (const node of this.activeNodes) {
+  /** Register a handle under a voiceId (used both by Web Audio synthesis and preemption unit tests). */
+  public attachVoiceHandle(voiceId: number, handle: StoppableAudioHandle) {
+    let bucket = this.nodesByVoiceId.get(voiceId);
+    if (!bucket) {
+      bucket = new Set();
+      this.nodesByVoiceId.set(voiceId, bucket);
+    }
+    bucket.add(handle);
+  }
+
+  /** Physically stop & disconnect all Web Audio nodes belonging to a preempted voiceId. */
+  public stopVoice(voiceId: number): boolean {
+    const bucket = this.nodesByVoiceId.get(voiceId);
+    if (!bucket) return false;
+    for (const node of bucket) {
       try {
         node.stop();
         node.disconnect();
@@ -421,7 +422,18 @@ class SoundEngine {
         // Already stopped
       }
     }
-    this.activeNodes.clear();
+    this.nodesByVoiceId.delete(voiceId);
+    return true;
+  }
+
+  public getTrackedVoiceIds(): number[] {
+    return Array.from(this.nodesByVoiceId.keys());
+  }
+
+  public stopAll() {
+    for (const voiceId of Array.from(this.nodesByVoiceId.keys())) {
+      this.stopVoice(voiceId);
+    }
     this.arbiter.reset();
   }
 
@@ -432,8 +444,11 @@ class SoundEngine {
   public playBatch(items: Array<{ kind: SfxKind; isMeleeSource?: boolean }>) {
     const decisions = this.arbiter.arbitrateBatch(items, this.nowMs());
     for (const item of decisions) {
-      if (item.decision.accepted) {
-        this.synthesizePlaceholder(item.kind);
+      if (item.decision.preemptedVoiceId !== undefined) {
+        this.stopVoice(item.decision.preemptedVoiceId);
+      }
+      if (item.decision.accepted && item.decision.voiceId !== undefined) {
+        this.synthesizePlaceholder(item.kind, item.decision.voiceId);
       }
     }
     return decisions;
@@ -441,13 +456,16 @@ class SoundEngine {
 
   public play(kind: SfxKind, options?: { isMeleeSource?: boolean }): ArbitrationDecision {
     const decision = this.arbiter.request(kind, this.nowMs(), options);
-    if (decision.accepted) {
-      this.synthesizePlaceholder(kind);
+    if (decision.preemptedVoiceId !== undefined) {
+      this.stopVoice(decision.preemptedVoiceId);
+    }
+    if (decision.accepted && decision.voiceId !== undefined) {
+      this.synthesizePlaceholder(kind, decision.voiceId);
     }
     return decision;
   }
 
-  private synthesizePlaceholder(kind: SfxKind) {
+  private synthesizePlaceholder(kind: SfxKind, voiceId: number) {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -457,9 +475,24 @@ class SoundEngine {
     masterGain.connect(ctx.destination);
 
     const trackNode = (node: AudioScheduledSourceNode) => {
-      this.activeNodes.add(node);
+      const handle: StoppableAudioHandle = {
+        stop: () => node.stop(),
+        disconnect: () => {
+          node.disconnect();
+          try {
+            masterGain.disconnect();
+          } catch {
+            // ignore
+          }
+        },
+      };
+      this.attachVoiceHandle(voiceId, handle);
       node.onended = () => {
-        this.activeNodes.delete(node);
+        const bucket = this.nodesByVoiceId.get(voiceId);
+        if (bucket) {
+          bucket.delete(handle);
+          if (bucket.size === 0) this.nodesByVoiceId.delete(voiceId);
+        }
       };
     };
 
@@ -519,19 +552,19 @@ class SoundEngine {
         tone(520, 740, 0.055, 'triangle', 0, 0.45);
         break;
       case 'hop':
-        tone(280, 480, 0.08, 'sine', 0, 0.35);
+        tone(280, 480, 0.08, 'sine', 0, 0.32);
         break;
       case 'windup':
-        tone(260, 170, 0.12, 'triangle', 0, 0.32);
+        tone(240, 155, 0.11, 'triangle', 0, 0.28);
         break;
       case 'hit_light':
-        tone(210, 68, 0.11, 'square', 0, 0.58);
+        tone(215, 68, 0.11, 'square', 0, 0.58);
         noiseBurst(0.075, 950, 0, 0.55);
         break;
       case 'hit_heavy':
-        tone(175, 42, 0.18, 'sawtooth', 0, 0.72);
-        tone(340, 95, 0.12, 'square', 0.01, 0.5);
-        noiseBurst(0.13, 620, 0, 0.8);
+        tone(175, 42, 0.19, 'sawtooth', 0, 0.76);
+        tone(340, 95, 0.12, 'square', 0.01, 0.52);
+        noiseBurst(0.14, 600, 0, 0.82);
         break;
       case 'hurt_independent':
         tone(310, 130, 0.1, 'triangle', 0, 0.55);
@@ -562,11 +595,11 @@ class SoundEngine {
         break;
       case 'faint_non_melee':
       case 'ko':
-        tone(540, 115, 0.24, 'sawtooth', 0, 0.52);
-        noiseBurst(0.11, 480, 0.02, 0.42);
+        tone(540, 110, 0.24, 'sawtooth', 0, 0.55);
+        noiseBurst(0.12, 460, 0.02, 0.44);
         break;
       case 'shift':
-        tone(290, 410, 0.07, 'sine', 0, 0.25);
+        tone(290, 410, 0.07, 'sine', 0, 0.24);
         break;
       case 'coin':
         tone(987.77, 1318.51, 0.08, 'sine', 0, 0.45);

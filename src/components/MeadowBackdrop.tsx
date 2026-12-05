@@ -5,34 +5,106 @@ interface MeadowBackdropProps {
   variant: 'home' | 'shop' | 'battle';
   previewMode?: PreviewMode;
   showGuides?: boolean;
+  showRewardPad?: boolean;
 }
+
+const ROAD_EDGE_LOBES = [
+  { cx: 52, rx: 78, ry: 11, dy: -2 },
+  { cx: 196, rx: 92, ry: 12, dy: 2 },
+  { cx: 356, rx: 84, ry: 10, dy: -3 },
+  { cx: 518, rx: 96, ry: 12, dy: 1 },
+  { cx: 684, rx: 88, ry: 11, dy: -2 },
+  { cx: 842, rx: 92, ry: 12, dy: 2 },
+  { cx: 1004, rx: 86, ry: 10, dy: -2 },
+  { cx: 1168, rx: 98, ry: 12, dy: 1 },
+  { cx: 1264, rx: 64, ry: 10, dy: -1 },
+] as const;
+
+const EDGE_TUFTS_X = [98, 286, 464, 636, 814, 982, 1146] as const;
 
 function DirtRoad({ y, height, nativeMode }: { y: number; height: number; nativeMode: boolean }) {
   if (nativeMode) {
-    // Native Constraints Preview: strictly composed from Miliastra rect (100001) + gradient bar (106091) + ellipses (100002)
+    // Organic primitive-composed Miliastra road:
+    // Base rect (100001) + staggered edge ellipses (100002) + soft center glow (106025) + edge grass tufts (105137) + pebbles (105071)
     return (
       <g>
-        <rect x="0" y={y - 3} width="1280" height={height + 6} fill={GOLDEN_PALETTE.dirtRoadEdge} />
-        <rect x="0" y={y} width="1280" height={height} fill={GOLDEN_PALETTE.dirtRoadMain} />
-        <rect
-          x="0"
-          y={y + height * 0.2}
-          width="1280"
-          height={height * 0.44}
-          fill={GOLDEN_PALETTE.dirtRoadHighlight}
-          opacity="0.55"
-        />
-        {[80, 210, 350, 500, 650, 810, 960, 1120, 1220].map((px, i) => (
+        {/* Soft warm ochre-brown outer rim composed from base rect + natural staggered ellipses (100002) */}
+        <rect x="0" y={y - 2} width="1280" height={height + 5} fill={GOLDEN_PALETTE.dirtRoadEdge} />
+        {ROAD_EDGE_LOBES.map((lobe, idx) => (
+          <g key={`rim-${idx}`}>
+            <ellipse cx={lobe.cx} cy={y + lobe.dy} rx={lobe.rx} ry={lobe.ry + 2} fill={GOLDEN_PALETTE.dirtRoadEdge} />
+            <ellipse
+              cx={lobe.cx + 28}
+              cy={y + height - lobe.dy + 2}
+              rx={lobe.rx}
+              ry={lobe.ry + 2}
+              fill={GOLDEN_PALETTE.dirtRoadEdge}
+            />
+          </g>
+        ))}
+
+        {/* Main sunny ochre dirt road fill with organic wavy silhouette via 100002 ellipses */}
+        <rect x="0" y={y + 1} width="1280" height={height - 2} fill={GOLDEN_PALETTE.dirtRoadMain} />
+        {ROAD_EDGE_LOBES.map((lobe, idx) => (
+          <g key={`fill-${idx}`}>
+            <ellipse cx={lobe.cx} cy={y + lobe.dy + 2} rx={lobe.rx - 2} ry={lobe.ry} fill={GOLDEN_PALETTE.dirtRoadMain} />
+            <ellipse
+              cx={lobe.cx + 28}
+              cy={y + height - lobe.dy - 1}
+              rx={lobe.rx - 2}
+              ry={lobe.ry}
+              fill={GOLDEN_PALETTE.dirtRoadMain}
+            />
+          </g>
+        ))}
+
+        {/* Soft warm sunlit road center (106025 soft ellipses, no hard straight band!) */}
+        {[160, 400, 640, 880, 1120].map((cx, i) => (
           <ellipse
-            key={px}
-            cx={px}
-            cy={y + 20 + (i % 3) * (height * 0.24)}
-            rx={6}
-            ry={3}
-            fill={GOLDEN_PALETTE.dirtPebble}
-            opacity="0.48"
+            key={`glow-${cx}`}
+            cx={cx}
+            cy={y + height * 0.46 + (i % 2 === 0 ? -3 : 3)}
+            rx="190"
+            ry={height * 0.28}
+            fill={GOLDEN_PALETTE.dirtRoadHighlight}
+            opacity="0.52"
           />
         ))}
+
+        {/* Natural dirt pebbles (105071 / 100002) */}
+        {[82, 206, 338, 488, 628, 782, 932, 1084, 1210].map((px, i) => (
+          <g key={px}>
+            <ellipse
+              cx={px}
+              cy={y + 19 + (i % 3) * (height * 0.25)}
+              rx={5.5 + (i % 2) * 2}
+              ry={2.8}
+              fill={GOLDEN_PALETTE.dirtPebble}
+              opacity="0.44"
+            />
+            <ellipse
+              cx={px + 34}
+              cy={y + height - 18 - ((i + 1) % 2) * 14}
+              rx={4}
+              ry={2.2}
+              fill={GOLDEN_PALETTE.dirtPebble}
+              opacity="0.34"
+            />
+          </g>
+        ))}
+
+        {/* Edge grass tufts (105137) softly hugging top & bottom road banks to break mechanical straight lines */}
+        {EDGE_TUFTS_X.map((gx, i) => {
+          const ty = i % 2 === 0 ? y - 1 : y + height + 5;
+          return (
+            <polygon
+              key={`tuft-${gx}`}
+              points={`${gx},${ty} ${gx - 6},${ty - 9} ${gx - 1},${ty - 5} ${gx + 2},${ty - 12} ${gx + 5},${ty - 5} ${gx + 10},${ty - 8} ${gx + 7},${ty}`}
+              fill={GOLDEN_PALETTE.grassDeep}
+              opacity="0.72"
+            />
+          );
+        })}
       </g>
     );
   }
@@ -81,28 +153,32 @@ function DirtRoad({ y, height, nativeMode }: { y: number; height: number; native
 function StoneSlotPad({
   cx,
   cy,
-  width = 90,
-  height = 56,
+  width = 86,
+  height = 54,
   nativeMode,
+  isReward = false,
 }: {
   cx: number;
   cy: number;
   width?: number;
   height?: number;
   nativeMode: boolean;
+  isReward?: boolean;
 }) {
+  const fill = isReward ? '#FBE39A' : GOLDEN_PALETTE.stonePadFill;
+  const stroke = isReward ? '#A66308' : GOLDEN_PALETTE.stonePadStroke;
+
   if (nativeMode) {
-    // Native stone pad approximation: ellipse (100002) + stone base (105071 ref)
     return (
       <g>
-        <ellipse cx={cx} cy={cy + 4} rx={width * 0.5} ry={height * 0.46} fill="#8C6B1A" opacity="0.4" />
+        <ellipse cx={cx} cy={cy + 4} rx={width * 0.5} ry={height * 0.46} fill="#8C6B1A" opacity="0.38" />
         <ellipse
           cx={cx}
           cy={cy}
           rx={width * 0.5}
           ry={height * 0.44}
-          fill={GOLDEN_PALETTE.stonePadFill}
-          stroke={GOLDEN_PALETTE.stonePadStroke}
+          fill={fill}
+          stroke={stroke}
           strokeWidth="2.5"
         />
       </g>
@@ -114,16 +190,7 @@ function StoneSlotPad({
   return (
     <g>
       <rect x={x} y={y + 5} width={width} height={height} rx={22} fill="#8C6B1A" opacity="0.45" />
-      <rect
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        rx={22}
-        fill={GOLDEN_PALETTE.stonePadFill}
-        stroke={GOLDEN_PALETTE.stonePadStroke}
-        strokeWidth="2.5"
-      />
+      <rect x={x} y={y} width={width} height={height} rx={22} fill={fill} stroke={stroke} strokeWidth="2.5" />
       <path
         d={`M ${x + 14} ${y + height - 7} H ${x + width - 14}`}
         stroke={GOLDEN_PALETTE.stonePadShadow}
@@ -166,7 +233,6 @@ function WoodenSign({
       <g transform={`rotate(${tiltDeg})`}>
         {nativeMode ? (
           <>
-            {/* Strictly composed from rect (100001) + triangle (100003) */}
             <rect
               x="-46"
               y="-18"
@@ -217,6 +283,7 @@ export const MeadowBackdrop: React.FC<MeadowBackdropProps> = ({
   variant,
   previewMode = 'native',
   showGuides = false,
+  showRewardPad = false,
 }) => {
   const nativeMode = previewMode === 'native';
   const isBattle = variant === 'battle';
@@ -363,6 +430,7 @@ export const MeadowBackdrop: React.FC<MeadowBackdropProps> = ({
               key={`shop-pad-${nx}`}
               cx={nx * 1280}
               cy={DESIGN_METRICS.shop.shopRowY * 720 + 22}
+              width={84}
               nativeMode={nativeMode}
             />
           ))}
@@ -371,9 +439,19 @@ export const MeadowBackdrop: React.FC<MeadowBackdropProps> = ({
               key={`food-pad-${nx}`}
               cx={nx * 1280}
               cy={DESIGN_METRICS.shop.shopRowY * 720 + 22}
+              width={84}
               nativeMode={nativeMode}
             />
           ))}
+          {showRewardPad && (
+            <StoneSlotPad
+              cx={DESIGN_METRICS.shop.shopRewardSlotX * 1280}
+              cy={DESIGN_METRICS.shop.shopRowY * 720 + 22}
+              width={84}
+              nativeMode={nativeMode}
+              isReward
+            />
+          )}
 
           <WoodenSign
             x={DESIGN_METRICS.shop.battleSignPos.nx * 1280}

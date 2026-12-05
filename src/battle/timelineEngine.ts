@@ -1,6 +1,16 @@
 import { SfxKind } from '../audio/sfx';
 import { EquipId, PetSpeciesId } from '../data/animals';
-import { DESIGN_METRICS, PaceConfig, PreviewMode, quantizeNativeAlpha, SettlementOutcome } from '../spec/goldenSpec';
+import {
+  DESIGN_METRICS,
+  easeInQuad,
+  easeOutBack,
+  easeOutCubic,
+  KO_FLYOUT_SPEC,
+  PaceConfig,
+  PreviewMode,
+  quantizeNativeAlpha,
+  SettlementOutcome,
+} from '../spec/goldenSpec';
 import { BattleScriptDefinition, BattleSide } from './scripts';
 
 export interface AnimatedActorState {
@@ -12,13 +22,13 @@ export interface AnimatedActorState {
   equip: EquipId;
   atk: number;
   hp: number;
-  x: number; // Normalized 0..1 across 1280x720 battle stage
-  y: number; // Normalized 0..1 across 1280x720 battle stage
+  x: number;
+  y: number;
   scaleX: number;
   scaleY: number;
   rotationDeg: number;
-  opacity: number; // In native preview, quantized via alpha_step = 32
-  hitFlash: number; // 0..1
+  opacity: number;
+  hitFlash: number;
   highlighted: boolean;
   alive: boolean;
 }
@@ -29,7 +39,7 @@ export interface DamagePopupRender {
   y: number;
   text: string;
   kind: 'damage' | 'buff';
-  progress: number; // 0..1
+  progress: number;
 }
 
 export interface StarburstRender {
@@ -58,7 +68,7 @@ export interface SfxCue {
   isMeleeSource?: boolean;
 }
 
-export type BattleActLabel = '入场列队' | '落位停顿' | '开场技亮相' | '激烈交锋' | '阵亡补位' | '终局定格' | '战斗结算';
+export type BattleActLabel = '入场列队' | '落位停顿' | '开场技亮相' | '激烈交锋' | '阵亡补位' | '终局定格' | '战斗结算' | '片段结束';
 
 export interface BattleFrameState {
   timeMs: number;
@@ -71,7 +81,10 @@ export interface BattleFrameState {
   popups: DamagePopupRender[];
   starbursts: StarburstRender[];
   projectiles: ProjectileRender[];
+  /** True ONLY for complete scripts once End Freeze finishes (NEVER true for segment scripts!) */
   showSettlement: boolean;
+  /** True ONLY for segment scripts once playback completes */
+  showSegmentEnd: boolean;
   outcome: SettlementOutcome;
 }
 
@@ -87,6 +100,7 @@ interface TimelineActorTrack {
   statKeyframes: Array<{ atMs: number; atk: number; hp: number }>;
   slotMoves: Array<{ startMs: number; endMs: number; fromSlot: number; toSlot: number }>;
   clashes: Array<{
+    recoilMode: 'unified_back' | 'split_6stage';
     windupStartMs: number;
     lungeStartMs: number;
     impactMs: number;
@@ -95,10 +109,21 @@ interface TimelineActorTrack {
     settleEndMs: number;
     cycleEndMs: number;
     heavy: boolean;
+    diedOnThisClash: boolean;
   }>;
   highlights: Array<{ startMs: number; endMs: number; bounce: boolean }>;
   hitReactions: Array<{ atMs: number; endMs: number; heavy: boolean }>;
-  ko?: { startMs: number; endMs: number; style: 'normal_faint' | 'flyout' };
+  ko?: {
+    startMs: number;
+    endMs: number;
+    style: 'normal_faint' | 'flyout';
+    /** Continuous launch pose — eliminates any teleport jump between clash impact and flyout! */
+    launchFromImpact: boolean;
+    launchX: number;
+    launchScaleX: number;
+    launchScaleY: number;
+    launchRotationDeg: number;
+  };
   summonDrop?: { startMs: number; endMs: number };
 }
 
@@ -132,11 +157,17 @@ interface ProjectileTrack {
   style: 'dart' | 'spark' | 'wave';
 }
 
-export interface PhaseMarker {
+interface PhaseSpan {
   startMs: number;
   endMs: number;
   actLabel: BattleActLabel;
   bannerText: string | null;
+}
+
+interface ScreenShakeSpan {
+  startMs: number;
+  endMs: number;
+  amplitude: number;
 }
 
 export interface CompiledBattleTimeline {
@@ -150,36 +181,22 @@ export interface CompiledBattleTimeline {
   popups: PopupTrack[];
   starbursts: StarburstTrack[];
   projectiles: ProjectileTrack[];
-  phases: PhaseMarker[];
+  phases: PhaseSpan[];
   sfxCues: SfxCue[];
-  shakes: Array<{ startMs: number; endMs: number; amplitude: number }>;
-}
-
-const LEFT_X = [...DESIGN_METRICS.battle.leftTeamSlotsX].reverse(); // slotIndex 0 -> rightmost of left team (0.415)
-const RIGHT_X = [...DESIGN_METRICS.battle.rightTeamSlotsX]; // slotIndex 0 -> leftmost of right team (0.585)
-const BASE_Y = DESIGN_METRICS.battle.actorBaselineY;
-
-function slotToX(side: BattleSide, slotIndex: number): number {
-  const clamped = Math.max(0, Math.min(4, slotIndex));
-  return side === 'left' ? LEFT_X[clamped] : RIGHT_X[clamped];
+  shakes: ScreenShakeSpan[];
 }
 
 function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
-}
+const LEFT_X = [...DESIGN_METRICS.battle.leftTeamSlotsX].reverse(); // slot 0 = frontline (0.415) -> slot 4 = backline (0.095)
+const RIGHT_X = [...DESIGN_METRICS.battle.rightTeamSlotsX]; // slot 0 = frontline (0.585) -> slot 4 = backline (0.905)
+const BASE_Y = DESIGN_METRICS.battle.actorBaselineY;
 
-function easeInQuad(t: number): number {
-  return t * t;
-}
-
-function easeOutBack(t: number): number {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+function slotToX(side: BattleSide, slotIndex: number): number {
+  const idx = Math.max(0, Math.min(4, Math.round(slotIndex)));
+  return side === 'left' ? LEFT_X[idx] : RIGHT_X[idx];
 }
 
 export function compileBattleTimeline(
@@ -189,403 +206,446 @@ export function compileBattleTimeline(
   const tracks = new Map<string, TimelineActorTrack>();
   const liveStats = new Map<string, { atk: number; hp: number; alive: boolean; slot: number; side: BattleSide }>();
 
-  const popups: PopupTrack[] = [];
-  const starbursts: StarburstTrack[] = [];
-  const projectiles: ProjectileTrack[] = [];
-  const phases: PhaseMarker[] = [];
-  const sfxCues: SfxCue[] = [];
-  const shakes: Array<{ startMs: number; endMs: number; amplitude: number }> = [];
-
-  const registerUnit = (seed: BattleScriptDefinition['leftTeam'][number], spawnMs: number) => {
-    tracks.set(seed.id, {
-      id: seed.id,
-      side: seed.side,
-      species: seed.species,
-      level: seed.level,
-      exp: seed.exp,
-      equip: seed.equip,
+  const registerUnit = (
+    u: {
+      id: string;
+      side: BattleSide;
+      species: PetSpeciesId;
+      atk: number;
+      hp: number;
+      level: 1 | 2 | 3;
+      exp: number;
+      equip: EquipId;
+      slotIndex: number;
+    },
+    spawnMs: number
+  ) => {
+    tracks.set(u.id, {
+      id: u.id,
+      side: u.side,
+      species: u.species,
+      level: u.level,
+      exp: u.exp,
+      equip: u.equip,
       spawnMs,
-      initialSlot: seed.slotIndex,
-      statKeyframes: [{ atMs: spawnMs, atk: seed.atk, hp: seed.hp }],
+      initialSlot: u.slotIndex,
+      statKeyframes: [{ atMs: spawnMs, atk: u.atk, hp: u.hp }],
       slotMoves: [],
       clashes: [],
       highlights: [],
       hitReactions: [],
     });
-    liveStats.set(seed.id, {
-      atk: seed.atk,
-      hp: seed.hp,
-      alive: true,
-      slot: seed.slotIndex,
-      side: seed.side,
-    });
+    liveStats.set(u.id, { atk: u.atk, hp: u.hp, alive: true, slot: u.slotIndex, side: u.side });
   };
 
   for (const u of script.leftTeam) registerUnit(u, 0);
   for (const u of script.rightTeam) registerUnit(u, 0);
 
+  const popups: PopupTrack[] = [];
+  const starbursts: StarburstTrack[] = [];
+  const projectiles: ProjectileTrack[] = [];
+  const phases: PhaseSpan[] = [];
+  const sfxCues: SfxCue[] = [];
+  const shakes: ScreenShakeSpan[] = [];
+
   let cursor = 0;
+  let seq = 0;
 
-  // Act 1: Synchronized Entry March
-  phases.push({ startMs: 0, endMs: config.entryMs, actLabel: '入场列队', bannerText: null });
-  sfxCues.push({ id: 'sfx-entry-1', atMs: 40, sfx: 'hop' });
-  cursor += config.entryMs;
+  // ACT 1: Entry March + Landing Hold
+  const entryEnd = config.entryMs;
+  phases.push({ startMs: 0, endMs: entryEnd, actLabel: '入场列队', bannerText: null });
+  sfxCues.push({ id: `sfx-${++seq}`, atMs: 60, sfx: 'hop' });
+  sfxCues.push({ id: `sfx-${++seq}`, atMs: Math.round(config.entryMs * 0.45), sfx: 'hop' });
 
-  // Act 1B: Deliberate Landing Hold
-  phases.push({ startMs: cursor, endMs: cursor + config.landingHoldMs, actLabel: '落位停顿', bannerText: null });
-  cursor += config.landingHoldMs;
+  cursor = entryEnd;
+  const holdEnd = cursor + config.landingHoldMs;
+  phases.push({ startMs: cursor, endMs: holdEnd, actLabel: '落位停顿', bannerText: null });
+  cursor = holdEnd;
 
   const compactSide = (side: BattleSide, startMs: number): number => {
-    const aliveList = Array.from(liveStats.entries())
+    const aliveIds = Array.from(liveStats.entries())
       .filter(([, s]) => s.side === side && s.alive)
       .sort((a, b) => a[1].slot - b[1].slot);
 
     let movedAny = false;
-    aliveList.forEach(([id, state], newSlot) => {
-      if (state.slot !== newSlot) {
+    aliveIds.forEach(([id, st], newSlot) => {
+      if (st.slot !== newSlot) {
         movedAny = true;
-        tracks.get(id)!.slotMoves.push({
+        const tr = tracks.get(id)!;
+        tr.slotMoves.push({
           startMs,
           endMs: startMs + config.shiftSlideMs,
-          fromSlot: state.slot,
+          fromSlot: st.slot,
           toSlot: newSlot,
         });
-        state.slot = newSlot;
+        st.slot = newSlot;
       }
     });
     return movedAny ? config.shiftSlideMs : 0;
   };
 
-  let stepIdx = 0;
   for (const step of script.steps) {
-    stepIdx += 1;
-
     if (step.type === 'skill_snipe') {
-      const actorState = liveStats.get(step.actorId);
-      const targetState = liveStats.get(step.targetId);
-      const actorTrack = tracks.get(step.actorId);
-      const targetTrack = tracks.get(step.targetId);
-      if (!actorState || !targetState || !actorTrack || !targetTrack) continue;
+      const actor = tracks.get(step.actorId);
+      const target = tracks.get(step.targetId);
+      const actorLive = liveStats.get(step.actorId);
+      const targetLive = liveStats.get(step.targetId);
+      if (!actor || !target || !actorLive || !targetLive) continue;
 
-      const castEnd = cursor + config.startSkillWindupMs;
-      const impactMs = castEnd + Math.round(config.independentDamageMs * 0.65);
-      const settleEnd = castEnd + config.independentDamageMs;
+      const windupStart = cursor;
+      const projStart = windupStart + Math.round(config.startSkillWindupMs * 0.52);
+      const projDur = config.independentDamageMs;
+      const hitMs = projStart + projDur;
 
-      phases.push({
-        startMs: cursor,
-        endMs: settleEnd,
-        actLabel: '开场技亮相',
-        bannerText: step.bannerText,
-      });
+      actor.highlights.push({ startMs: windupStart, endMs: hitMs, bounce: true });
+      sfxCues.push({ id: `sfx-${++seq}`, atMs: windupStart + 30, sfx: 'skill_trigger' });
+      sfxCues.push({ id: `sfx-${++seq}`, atMs: projStart, sfx: 'projectile' });
 
-      actorTrack.highlights.push({ startMs: cursor, endMs: castEnd, bounce: true });
-      sfxCues.push({ id: `sfx-skill-${stepIdx}`, atMs: cursor + 10, sfx: 'skill_trigger' });
-
-      const fromX = slotToX(actorState.side, actorState.slot);
-      const toX = slotToX(targetState.side, targetState.slot);
-
+      const fromX = slotToX(actorLive.side, actorLive.slot);
+      const toX = slotToX(targetLive.side, targetLive.slot);
       projectiles.push({
-        id: `proj-${stepIdx}`,
-        startMs: castEnd,
-        endMs: impactMs,
+        id: `proj-${++seq}`,
+        startMs: projStart,
+        endMs: hitMs,
         fromX,
-        fromY: BASE_Y - 0.05,
+        fromY: BASE_Y - 0.08,
         toX,
         toY: BASE_Y - 0.05,
         style: step.projectileStyle,
       });
 
-      targetState.hp = Math.max(0, targetState.hp - step.damage);
-      targetTrack.statKeyframes.push({ atMs: impactMs, atk: targetState.atk, hp: targetState.hp });
-      targetTrack.hitReactions.push({ atMs: impactMs, endMs: impactMs + config.lightHitstopMs + 110, heavy: false });
+      const nextHp = Math.max(0, targetLive.hp - step.damage);
+      targetLive.hp = nextHp;
+      target.statKeyframes.push({ atMs: hitMs, atk: targetLive.atk, hp: nextHp });
+      target.hitReactions.push({ atMs: hitMs, endMs: hitMs + 220, heavy: false });
 
-      // Independent damage SFX (non-melee!)
-      sfxCues.push({ id: `sfx-snipe-hit-${stepIdx}`, atMs: impactMs, sfx: 'hurt_independent', isMeleeSource: false });
-      shakes.push({ startMs: impactMs, endMs: impactMs + 140, amplitude: 5 });
-
-      starbursts.push({
-        id: `star-snipe-${stepIdx}`,
-        startMs: impactMs,
-        endMs: impactMs + 260,
-        x: toX,
-        y: BASE_Y - 0.06,
-        heavy: false,
-      });
-      // Damage popup lifecycle (620ms in Group A) overlaps naturally with subsequent timeline!
       popups.push({
-        id: `pop-snipe-${stepIdx}`,
-        startMs: impactMs,
-        endMs: impactMs + config.damagePopupMs,
+        id: `pop-${++seq}`,
+        startMs: hitMs,
+        endMs: hitMs + config.damagePopupMs,
         x: toX,
         y: BASE_Y - 0.14,
         text: `${step.damage}`,
         kind: 'damage',
       });
-
-      cursor = settleEnd;
-
-      // Non-melee KO if snipe reduced target to 0 HP (preserves independent faint_non_melee SFX!)
-      if (targetState.hp <= 0) {
-        const koStart = impactMs + 60;
-        const koEnd = koStart + config.normalFaintMs;
-        targetState.alive = false;
-        targetTrack.ko = { startMs: koStart, endMs: koEnd, style: 'normal_faint' };
-        sfxCues.push({ id: `sfx-snipe-ko-${stepIdx}`, atMs: koStart, sfx: 'faint_non_melee', isMeleeSource: false });
-        cursor = Math.max(cursor, koEnd + 20);
-        const shiftDur = compactSide(targetState.side, cursor);
-        if (shiftDur > 0) {
-          phases.push({ startMs: cursor, endMs: cursor + shiftDur, actLabel: '阵亡补位', bannerText: null });
-          cursor += shiftDur + 40;
-        }
-      }
-    } else if (step.type === 'skill_buff') {
-      const actorState = liveStats.get(step.actorId);
-      const targetState = liveStats.get(step.targetId);
-      const actorTrack = tracks.get(step.actorId);
-      const targetTrack = tracks.get(step.targetId);
-      if (!actorState || !targetState || !actorTrack || !targetTrack) continue;
-
-      const castEnd = cursor + Math.round(config.buffMs * 0.45);
-      const applyMs = cursor + Math.round(config.buffMs * 0.72);
-      const settleEnd = cursor + config.buffMs;
-
-      phases.push({
-        startMs: cursor,
-        endMs: settleEnd,
-        actLabel: '开场技亮相',
-        bannerText: step.bannerText,
+      starbursts.push({
+        id: `sb-${++seq}`,
+        startMs: hitMs,
+        endMs: hitMs + 260,
+        x: toX,
+        y: BASE_Y - 0.04,
+        heavy: false,
       });
+      shakes.push({ startMs: hitMs, endMs: hitMs + 160, amplitude: 5 });
+      sfxCues.push({ id: `sfx-${++seq}`, atMs: hitMs, sfx: 'hurt_independent', isMeleeSource: false });
 
-      actorTrack.highlights.push({ startMs: cursor, endMs: castEnd, bounce: true });
+      let stepEnd = hitMs + 220;
+      if (nextHp <= 0) {
+        targetLive.alive = false;
+        const koStart = hitMs + 70;
+        const koEnd = koStart + config.normalFaintMs;
+        target.ko = {
+          startMs: koStart,
+          endMs: koEnd,
+          style: 'normal_faint',
+          launchFromImpact: false,
+          launchX: toX,
+          launchScaleX: 1,
+          launchScaleY: 1,
+          launchRotationDeg: 0,
+        };
+        sfxCues.push({ id: `sfx-${++seq}`, atMs: koStart, sfx: 'faint_non_melee', isMeleeSource: false });
+        const shiftMs = compactSide(targetLive.side, koEnd - 40);
+        stepEnd = koEnd + shiftMs + 60;
+      }
 
-      const fromX = slotToX(actorState.side, actorState.slot);
-      const toX = slotToX(targetState.side, targetState.slot);
+      phases.push({ startMs: windupStart, endMs: stepEnd, actLabel: '开场技亮相', bannerText: step.bannerText });
+      cursor = stepEnd;
+      continue;
+    }
 
-      if (step.actorId !== step.targetId) {
+    if (step.type === 'skill_buff') {
+      const actor = tracks.get(step.actorId);
+      const target = tracks.get(step.targetId);
+      const actorLive = liveStats.get(step.actorId);
+      const targetLive = liveStats.get(step.targetId);
+      if (!actor || !target || !actorLive || !targetLive) continue;
+
+      const startMs = cursor;
+      const applyMs = startMs + Math.round(config.buffMs * 0.45);
+      const endMs = startMs + config.buffMs + 80;
+
+      actor.highlights.push({ startMs, endMs: applyMs + 120, bounce: true });
+      target.highlights.push({ startMs: applyMs, endMs, bounce: true });
+      sfxCues.push({ id: `sfx-${++seq}`, atMs: applyMs, sfx: 'buff' });
+
+      const fromX = slotToX(actorLive.side, actorLive.slot);
+      const toX = slotToX(targetLive.side, targetLive.slot);
+      if (actor.id !== target.id) {
         projectiles.push({
-          id: `buff-orb-${stepIdx}`,
-          startMs: castEnd,
+          id: `proj-${++seq}`,
+          startMs: startMs + 50,
           endMs: applyMs,
           fromX,
-          fromY: BASE_Y - 0.06,
+          fromY: BASE_Y - 0.1,
           toX,
-          toY: BASE_Y - 0.06,
+          toY: BASE_Y - 0.08,
           style: 'spark',
         });
       }
 
-      targetState.atk += step.buffAtk;
-      targetState.hp += step.buffHp;
-      targetTrack.statKeyframes.push({ atMs: applyMs, atk: targetState.atk, hp: targetState.hp });
-      targetTrack.highlights.push({ startMs: applyMs, endMs: settleEnd, bounce: true });
-      sfxCues.push({ id: `sfx-buff-apply-${stepIdx}`, atMs: applyMs, sfx: 'buff' });
-
+      targetLive.atk += step.buffAtk;
+      targetLive.hp += step.buffHp;
+      target.statKeyframes.push({ atMs: applyMs, atk: targetLive.atk, hp: targetLive.hp });
       popups.push({
-        id: `pop-buff-${stepIdx}`,
+        id: `pop-${++seq}`,
         startMs: applyMs,
         endMs: applyMs + config.damagePopupMs,
         x: toX,
-        y: BASE_Y - 0.14,
+        y: BASE_Y - 0.16,
         text: `+${step.buffAtk}/+${step.buffHp}`,
         kind: 'buff',
       });
 
-      cursor = settleEnd;
-    } else if (step.type === 'summon') {
-      const sideAllies = Array.from(liveStats.entries())
-        .filter(([, s]) => s.side === step.side && s.alive)
-        .sort((a, b) => b[1].slot - a[1].slot);
+      const isPreClash = !phases.some((p) => p.actLabel === '激烈交锋');
+      phases.push({
+        startMs,
+        endMs,
+        actLabel: isPreClash ? '开场技亮相' : '阵亡补位',
+        bannerText: step.bannerText,
+      });
+      cursor = endMs;
+      continue;
+    }
 
-      const hasZero = sideAllies.some(([, s]) => s.slot === step.unit.slotIndex);
-      if (hasZero) {
-        for (const [id, st] of sideAllies) {
-          if (st.slot >= step.unit.slotIndex && st.slot < 4) {
-            tracks.get(id)!.slotMoves.push({
-              startMs: cursor,
-              endMs: cursor + Math.round(config.shiftSlideMs * 0.65),
-              fromSlot: st.slot,
-              toSlot: st.slot + 1,
-            });
-            st.slot += 1;
-          }
+    if (step.type === 'summon') {
+      const startMs = cursor;
+      const endMs = startMs + config.summonDropMs + 80;
+      const side = step.side;
+      for (const [id, st] of liveStats.entries()) {
+        if (st.side === side && st.alive && st.slot >= step.unit.slotIndex) {
+          const tr = tracks.get(id)!;
+          tr.slotMoves.push({
+            startMs,
+            endMs: startMs + Math.min(180, config.shiftSlideMs),
+            fromSlot: st.slot,
+            toSlot: Math.min(4, st.slot + 1),
+          });
+          st.slot = Math.min(4, st.slot + 1);
         }
       }
+      registerUnit({ ...step.unit, side }, startMs);
+      const summoned = tracks.get(step.unit.id)!;
+      summoned.summonDrop = { startMs, endMs: startMs + config.summonDropMs };
+      sfxCues.push({ id: `sfx-${++seq}`, atMs: startMs + 30, sfx: 'summon' });
 
-      const summonStart = cursor;
-      const summonEnd = cursor + config.summonDropMs;
       phases.push({
-        startMs: summonStart,
-        endMs: summonEnd,
+        startMs,
+        endMs,
         actLabel: '阵亡补位',
         bannerText: step.bannerText ?? null,
       });
+      cursor = endMs;
+      continue;
+    }
 
-      registerUnit({ ...step.unit, side: step.side }, summonStart);
-      tracks.get(step.unit.id)!.summonDrop = { startMs: summonStart, endMs: summonEnd };
-      sfxCues.push({ id: `sfx-summon-${stepIdx}`, atMs: summonStart + 20, sfx: 'summon' });
-
-      cursor = summonEnd;
-    } else if (step.type === 'clash') {
-      const leftState = liveStats.get(step.leftId);
-      const rightState = liveStats.get(step.rightId);
+    if (step.type === 'clash') {
       const leftTrack = tracks.get(step.leftId);
       const rightTrack = tracks.get(step.rightId);
-      if (!leftState || !rightState || !leftTrack || !rightTrack) continue;
+      const leftLive = liveStats.get(step.leftId);
+      const rightLive = liveStats.get(step.rightId);
+      if (!leftTrack || !rightTrack || !leftLive || !rightLive) continue;
 
-      const isHeavy = Boolean(step.heavy);
-      // Production PACES.comfortable 6-phase clash cycle:
-      // Windup + Lunge + Hitstop + Bounce (shortened on heavy!) + Settle + Rest = 780ms for BOTH light & heavy in Group A!
-      const hitstopMs = isHeavy ? config.heavyHitstopMs : config.lightHitstopMs;
-      const bounceMs = isHeavy ? config.heavyBounceMs : config.lightBounceMs;
+      const heavy = Boolean(step.heavy);
+      const hitstopMs = heavy ? config.heavyHitstopMs : config.lightHitstopMs;
+      const windupStartMs = cursor;
+      const lungeStartMs = windupStartMs + config.clashWindupMs;
+      const impactMs = lungeStartMs + config.clashLungeMs;
+      const hitstopEndMs = impactMs + hitstopMs;
 
-      const windupStart = cursor;
-      const lungeStart = windupStart + config.clashWindupMs;
-      const impactMs = lungeStart + config.clashLungeMs;
-      const hitstopEnd = impactMs + hitstopMs;
-      const bounceEnd = hitstopEnd + bounceMs;
-      const settleEnd = bounceEnd + config.recoilSettleMs;
-      const cycleEnd = settleEnd + config.recoilRestMs;
+      let bounceEndMs: number;
+      let settleEndMs: number;
+      let cycleEndMs: number;
+      if (config.recoilMode === 'unified_back') {
+        bounceEndMs = hitstopEndMs + config.recoilTotalMs;
+        settleEndMs = bounceEndMs;
+        cycleEndMs = bounceEndMs;
+      } else {
+        const bounceMs = heavy ? config.heavyBounceMs : config.lightBounceMs;
+        bounceEndMs = hitstopEndMs + bounceMs;
+        settleEndMs = bounceEndMs + config.recoilSettleMs;
+        cycleEndMs = settleEndMs + config.recoilRestMs;
+      }
 
-      phases.push({
-        startMs: windupStart,
-        endMs: cycleEnd,
-        actLabel: '激烈交锋',
-        bannerText: null,
+      const nextLeftHp = Math.max(0, leftLive.hp - step.rightDamageToLeft);
+      const nextRightHp = Math.max(0, rightLive.hp - step.leftDamageToRight);
+      const leftDies = nextLeftHp <= 0;
+      const rightDies = nextRightHp <= 0;
+
+      leftTrack.clashes.push({
+        recoilMode: config.recoilMode,
+        windupStartMs,
+        lungeStartMs,
+        impactMs,
+        hitstopEndMs,
+        bounceEndMs,
+        settleEndMs,
+        cycleEndMs,
+        heavy,
+        diedOnThisClash: leftDies,
+      });
+      rightTrack.clashes.push({
+        recoilMode: config.recoilMode,
+        windupStartMs,
+        lungeStartMs,
+        impactMs,
+        hitstopEndMs,
+        bounceEndMs,
+        settleEndMs,
+        cycleEndMs,
+        heavy,
+        diedOnThisClash: rightDies,
       });
 
-      // Single authoritative melee impact SFX (suppresses duplicate melee hurt/faint SFX per §3.2.6)
+      // Group B: windup cue -> impact cue -> optional KO / shift layering (all strictly arbitrated via 2-channel limiter)
+      sfxCues.push({ id: `sfx-${++seq}`, atMs: windupStartMs + 20, sfx: 'windup' });
       sfxCues.push({
-        id: `sfx-impact-${stepIdx}`,
+        id: `sfx-${++seq}`,
         atMs: impactMs,
-        sfx: isHeavy ? 'hit_heavy' : 'hit_light',
+        sfx: heavy ? 'hit_heavy' : 'hit_light',
         isMeleeSource: true,
       });
 
-      const clashRecord = {
-        windupStartMs: windupStart,
-        lungeStartMs: lungeStart,
-        impactMs,
-        hitstopEndMs: hitstopEnd,
-        bounceEndMs: bounceEnd,
-        settleEndMs: settleEnd,
-        cycleEndMs: cycleEnd,
-        heavy: isHeavy,
-      };
-      leftTrack.clashes.push(clashRecord);
-      rightTrack.clashes.push(clashRecord);
+      leftLive.hp = nextLeftHp;
+      rightLive.hp = nextRightHp;
+      leftTrack.statKeyframes.push({ atMs: impactMs, atk: leftLive.atk, hp: nextLeftHp });
+      rightTrack.statKeyframes.push({ atMs: impactMs, atk: rightLive.atk, hp: nextRightHp });
 
-      leftState.hp = Math.max(0, leftState.hp - step.rightDamageToLeft);
-      rightState.hp = Math.max(0, rightState.hp - step.leftDamageToRight);
+      leftTrack.hitReactions.push({ atMs: impactMs, endMs: impactMs + 220, heavy });
+      rightTrack.hitReactions.push({ atMs: impactMs, endMs: impactMs + 220, heavy });
 
-      leftTrack.statKeyframes.push({ atMs: impactMs, atk: leftState.atk, hp: leftState.hp });
-      rightTrack.statKeyframes.push({ atMs: impactMs, atk: rightState.atk, hp: rightState.hp });
-
-      leftTrack.hitReactions.push({ atMs: impactMs, endMs: hitstopEnd + 95, heavy: isHeavy });
-      rightTrack.hitReactions.push({ atMs: impactMs, endMs: hitstopEnd + 95, heavy: isHeavy });
-
-      shakes.push({ startMs: impactMs, endMs: hitstopEnd + 80, amplitude: isHeavy ? 10 : 6 });
-
+      const clashX = DESIGN_METRICS.battle.clashCenterX;
       starbursts.push({
-        id: `star-clash-${stepIdx}`,
+        id: `sb-${++seq}`,
         startMs: impactMs,
-        endMs: hitstopEnd + 180,
-        x: DESIGN_METRICS.battle.clashCenterX,
-        y: BASE_Y - 0.05,
-        heavy: isHeavy,
+        endMs: impactMs + (heavy ? 320 : 250),
+        x: clashX,
+        y: BASE_Y - 0.04,
+        heavy,
+      });
+      shakes.push({
+        startMs: impactMs,
+        endMs: impactMs + (heavy ? 240 : 170),
+        amplitude: heavy ? 11 : 6.5,
       });
 
-      // Damage popups overlap naturally with bounce/KO (620ms lifecycle != blocking step duration)
       popups.push({
-        id: `pop-l-${stepIdx}`,
+        id: `pop-${++seq}`,
         startMs: impactMs,
         endMs: impactMs + config.damagePopupMs,
-        x: slotToX('left', leftState.slot) + 0.025,
-        y: BASE_Y - 0.145,
+        x: clashX - 0.055,
+        y: BASE_Y - 0.16,
         text: `${step.rightDamageToLeft}`,
         kind: 'damage',
       });
       popups.push({
-        id: `pop-r-${stepIdx}`,
+        id: `pop-${++seq}`,
         startMs: impactMs,
         endMs: impactMs + config.damagePopupMs,
-        x: slotToX('right', rightState.slot) - 0.025,
-        y: BASE_Y - 0.145,
+        x: clashX + 0.055,
+        y: BASE_Y - 0.16,
         text: `${step.leftDamageToRight}`,
         kind: 'damage',
       });
 
-      const leftDied = leftState.hp <= 0;
-      const rightDied = rightState.hp <= 0;
+      phases.push({ startMs: windupStartMs, endMs: cycleEndMs, actLabel: '激烈交锋', bannerText: null });
 
-      if (leftDied || rightDied) {
-        // Overlap KO launch cleanly with bounce phase just like production juice.lua (no dead delay)
-        const koStart = hitstopEnd + Math.round(bounceMs * 0.25);
-        let maxKoEnd = cycleEnd;
+      if (leftDies || rightDies) {
+        const koStart = hitstopEndMs;
+        let maxKoDur = 0;
+        const impactScaleX = heavy ? 0.72 : 0.80;
+        const impactScaleY = heavy ? 1.30 : 1.20;
 
-        if (leftDied) {
-          const style = step.leftKoStyle ?? (isHeavy ? 'flyout' : 'normal_faint');
+        if (leftDies) {
+          leftLive.alive = false;
+          const style = step.leftKoStyle ?? 'flyout';
           const dur = style === 'flyout' ? config.koFlyoutMs : config.normalFaintMs;
-          leftState.alive = false;
-          leftTrack.ko = { startMs: koStart, endMs: koStart + dur, style };
-          maxKoEnd = Math.max(maxKoEnd, koStart + dur);
+          maxKoDur = Math.max(maxKoDur, dur);
+          leftTrack.ko = {
+            startMs: koStart,
+            endMs: koStart + dur,
+            style,
+            launchFromImpact: true,
+            launchX: clashX - 0.044,
+            launchScaleX: impactScaleX,
+            launchScaleY: impactScaleY,
+            launchRotationDeg: -(heavy ? 15 : 10),
+          };
         }
-        if (rightDied) {
-          const style = step.rightKoStyle ?? (isHeavy ? 'flyout' : 'normal_faint');
+        if (rightDies) {
+          rightLive.alive = false;
+          const style = step.rightKoStyle ?? 'flyout';
           const dur = style === 'flyout' ? config.koFlyoutMs : config.normalFaintMs;
-          rightState.alive = false;
-          rightTrack.ko = { startMs: koStart, endMs: koStart + dur, style };
-          maxKoEnd = Math.max(maxKoEnd, koStart + dur);
+          maxKoDur = Math.max(maxKoDur, dur);
+          rightTrack.ko = {
+            startMs: koStart,
+            endMs: koStart + dur,
+            style,
+            launchFromImpact: true,
+            launchX: clashX + 0.044,
+            launchScaleX: impactScaleX,
+            launchScaleY: impactScaleY,
+            launchRotationDeg: heavy ? 15 : 10,
+          };
         }
 
-        // Standard melee clash does NOT stack duplicate hurt/faint SFX (still tested in arbiter if triggered!)
-        phases.push({ startMs: koStart, endMs: maxKoEnd, actLabel: '阵亡补位', bannerText: null });
-        cursor = maxKoEnd;
+        // Launch KO cue slightly after impact so melee-hit has landed cleanly (non-melee suppression respected)
+        sfxCues.push({ id: `sfx-${++seq}`, atMs: koStart + 25, sfx: 'ko', isMeleeSource: false });
 
-        const leftShiftDur = leftDied ? compactSide('left', cursor) : 0;
-        const rightShiftDur = rightDied ? compactSide('right', cursor) : 0;
-        const shiftDur = Math.max(leftShiftDur, rightShiftDur);
-        if (shiftDur > 0) {
-          phases.push({ startMs: cursor, endMs: cursor + shiftDur, actLabel: '阵亡补位', bannerText: null });
-          cursor += shiftDur + 35;
+        const shiftStart = Math.max(cycleEndMs - 30, koStart + Math.round(maxKoDur * 0.78));
+        const shiftL = leftDies ? compactSide('left', shiftStart) : 0;
+        const shiftR = rightDies ? compactSide('right', shiftStart) : 0;
+        const shiftMax = Math.max(shiftL, shiftR);
+        if (shiftMax > 0) {
+          sfxCues.push({ id: `sfx-${++seq}`, atMs: shiftStart + 15, sfx: 'shift' });
         }
+        const resolveEnd = Math.max(koStart + maxKoDur, shiftStart + shiftMax) + 60;
+        phases.push({ startMs: koStart, endMs: resolveEnd, actLabel: '阵亡补位', bannerText: null });
+        cursor = resolveEnd;
       } else {
-        cursor = cycleEnd;
+        cursor = cycleEndMs;
       }
     }
   }
 
-  // Count final surviving units for invariant verification
-  let finalLeftSurvivors = 0;
-  let finalRightSurvivors = 0;
-  for (const st of liveStats.values()) {
-    if (!st.alive) continue;
-    if (st.side === 'left') finalLeftSurvivors += 1;
-    else finalRightSurvivors += 1;
-  }
+  const finalLeftSurvivors = Array.from(liveStats.values()).filter((s) => s.side === 'left' && s.alive).length;
+  const finalRightSurvivors = Array.from(liveStats.values()).filter((s) => s.side === 'right' && s.alive).length;
 
-  // Act 3: Natural End-of-Battle Tail (180ms emptyFieldTailMs when both sides empty, else endFreezeMs)
   const isEmptyField = finalLeftSurvivors === 0 && finalRightSurvivors === 0;
-  const tailHoldMs = isEmptyField ? config.emptyFieldTailMs : config.endFreezeMs;
   const endFreezeStart = cursor;
+  const tailHoldMs = isEmptyField ? config.emptyFieldTailMs : config.endFreezeMs;
   const settlementTriggerMs = endFreezeStart + tailHoldMs;
 
-  phases.push({ startMs: endFreezeStart, endMs: settlementTriggerMs, actLabel: '终局定格', bannerText: null });
-
-  const outcomeSfx: SfxKind =
-    script.outcome === 'victory' ? 'victory' : script.outcome === 'defeat' ? 'defeat' : 'draw';
-  sfxCues.push({ id: 'sfx-settlement', atMs: settlementTriggerMs, sfx: outcomeSfx });
-
-  phases.push({
-    startMs: settlementTriggerMs,
-    endMs: settlementTriggerMs + config.resultEventMs,
-    actLabel: '战斗结算',
-    bannerText: null,
-  });
+  if (script.completeness === 'segment') {
+    // Segment scripts NEVER trigger formal victory/defeat/draw SFX or formal settlement!
+    phases.push({ startMs: endFreezeStart, endMs: settlementTriggerMs, actLabel: '片段结束', bannerText: null });
+  } else {
+    phases.push({ startMs: endFreezeStart, endMs: settlementTriggerMs, actLabel: '终局定格', bannerText: null });
+    const outcomeSfx: SfxKind =
+      script.outcome === 'victory' ? 'victory' : script.outcome === 'defeat' ? 'defeat' : 'draw';
+    sfxCues.push({ id: 'sfx-settlement', atMs: settlementTriggerMs, sfx: outcomeSfx });
+    phases.push({
+      startMs: settlementTriggerMs,
+      endMs: settlementTriggerMs + config.resultEventMs,
+      actLabel: '战斗结算',
+      bannerText: null,
+    });
+  }
 
   return {
     script,
     config,
-    totalDurationMs: settlementTriggerMs + config.resultEventMs,
+    totalDurationMs: settlementTriggerMs + (script.completeness === 'segment' ? 240 : config.resultEventMs),
     settlementTriggerMs,
     finalLeftSurvivors,
     finalRightSurvivors,
@@ -624,8 +684,8 @@ export function evaluateBattleFrame(
     if (timeMs >= s.startMs && timeMs <= s.endMs) {
       const t = clamp01((timeMs - s.startMs) / Math.max(1, s.endMs - s.startMs));
       const decay = (1 - t) * (1 - t);
-      screenShakeX += Math.sin(timeMs * 0.14) * s.amplitude * decay;
-      screenShakeY += Math.cos(timeMs * 0.19) * s.amplitude * 0.55 * decay;
+      screenShakeX += Math.sin(timeMs * 0.16) * s.amplitude * decay;
+      screenShakeY += Math.cos(timeMs * 0.21) * s.amplitude * 0.55 * decay;
     }
   }
 
@@ -704,44 +764,61 @@ export function evaluateBattleFrame(
       }
     }
 
-    // 4. 6-Stage Clash Cycle (Windup -> Lunge -> Hitstop -> Bounce -> Settle -> Rest)
+    // 4. Clash Cycle (Group B: 00b46a9 unified elastic easeOutBack recoil; Group A: 6-stage 780ms cycle)
     for (const c of track.clashes) {
       if (timeMs >= c.windupStartMs && timeMs <= c.cycleEndMs) {
         const impactX = DESIGN_METRICS.battle.clashCenterX - dir * 0.044;
-        const pullbackX = baseX - dir * 0.036;
+        const pullbackX = baseX - dir * 0.038;
         const overshootX = baseX - dir * 0.018;
 
         if (timeMs < c.lungeStartMs) {
+          // Windup: easeInQuad pullback + squash/stretch + lean back
           const t = easeInQuad(clamp01((timeMs - c.windupStartMs) / Math.max(1, c.lungeStartMs - c.windupStartMs)));
           x = baseX + (pullbackX - baseX) * t;
-          scaleX = 1 - 0.12 * t;
-          scaleY = 1 + 0.1 * t;
-          rotationDeg = -dir * 10 * t;
+          scaleX = 1 - 0.14 * t;
+          scaleY = 1 + 0.12 * t;
+          rotationDeg = -dir * 12 * t;
         } else if (timeMs < c.impactMs) {
+          // Burst Lunge: easeOutCubic snappy forward strike
           const t = easeOutCubic(clamp01((timeMs - c.lungeStartMs) / Math.max(1, c.impactMs - c.lungeStartMs)));
           x = pullbackX + (impactX - pullbackX) * t;
-          y = BASE_Y - Math.sin(t * Math.PI) * 0.022;
-          scaleX = 1 + 0.18 * Math.sin(t * Math.PI);
-          scaleY = 1 - 0.12 * Math.sin(t * Math.PI);
-          rotationDeg = dir * 13 * t;
+          y = BASE_Y - Math.sin(t * Math.PI) * 0.025;
+          scaleX = 1 + 0.2 * Math.sin(t * Math.PI);
+          scaleY = 1 - 0.14 * Math.sin(t * Math.PI);
+          rotationDeg = dir * 15 * t;
         } else if (timeMs < c.hitstopEndMs) {
+          // Impact Hitstop: locked at contact point with strong squash + high-frequency impact vibration
           const t = clamp01((timeMs - c.impactMs) / Math.max(1, c.hitstopEndMs - c.impactMs));
-          x = impactX + Math.sin(timeMs * 0.45) * 0.004 * (1 - t);
-          scaleX = c.heavy ? 0.74 : 0.82;
-          scaleY = c.heavy ? 1.28 : 1.18;
-          rotationDeg = -dir * (c.heavy ? 14 : 9);
-        } else if (timeMs < c.bounceEndMs) {
-          const t = easeOutCubic(clamp01((timeMs - c.hitstopEndMs) / Math.max(1, c.bounceEndMs - c.hitstopEndMs)));
-          x = impactX + (overshootX - impactX) * t;
-          y = BASE_Y - Math.sin(t * Math.PI) * 0.036;
-          rotationDeg = -dir * 10 * (1 - t);
-        } else if (timeMs < c.settleEndMs) {
-          const t = easeOutCubic(clamp01((timeMs - c.bounceEndMs) / Math.max(1, c.settleEndMs - c.bounceEndMs)));
-          x = overshootX + (baseX - overshootX) * t;
-          rotationDeg = 0;
-        } else {
-          // Rest breathing pause at baseX
-          x = baseX;
+          x = impactX + Math.sin(timeMs * 0.55) * (c.heavy ? 0.006 : 0.004) * (1 - t);
+          scaleX = c.heavy ? 0.72 : 0.80;
+          scaleY = c.heavy ? 1.30 : 1.20;
+          rotationDeg = -dir * (c.heavy ? 15 : 10);
+        } else if (!c.diedOnThisClash) {
+          if (c.recoilMode === 'unified_back') {
+            // Restored 00b46a9 single unified elastic recoil + breathing over 290ms!
+            const rawT = clamp01((timeMs - c.hitstopEndMs) / Math.max(1, c.cycleEndMs - c.hitstopEndMs));
+            const elastic = easeOutBack(Math.min(1, rawT * 1.15));
+            x = impactX + (baseX - impactX) * elastic;
+            y = BASE_Y - Math.sin(Math.min(1, rawT * 1.15) * Math.PI) * 0.04;
+            const settleScale = 1 - Math.min(1, rawT * 1.3);
+            scaleX = 1 - 0.12 * settleScale;
+            scaleY = 1 + 0.12 * settleScale;
+            rotationDeg = -dir * 11 * (1 - Math.min(1, rawT * 1.15));
+          } else {
+            // Group A: 6-stage split bounce -> settle -> rest
+            if (timeMs < c.bounceEndMs) {
+              const t = easeOutCubic(clamp01((timeMs - c.hitstopEndMs) / Math.max(1, c.bounceEndMs - c.hitstopEndMs)));
+              x = impactX + (overshootX - impactX) * t;
+              y = BASE_Y - Math.sin(t * Math.PI) * 0.036;
+              rotationDeg = -dir * 10 * (1 - t);
+            } else if (timeMs < c.settleEndMs) {
+              const t = easeOutCubic(clamp01((timeMs - c.bounceEndMs) / Math.max(1, c.settleEndMs - c.bounceEndMs)));
+              x = overshootX + (baseX - overshootX) * t;
+              rotationDeg = 0;
+            } else {
+              x = baseX;
+            }
+          }
         }
       }
     }
@@ -754,7 +831,7 @@ export function evaluateBattleFrame(
       }
     }
 
-    // 6. KO: Distinct Normal Faint (440ms drop + quantized fade) vs Knockback Flyout (520ms spinning arc)
+    // 6. KO: Continuous launch from actual impact posture (ZERO position teleport!)
     if (track.ko && timeMs >= track.ko.startMs) {
       alive = false;
       const t = clamp01((timeMs - track.ko.startMs) / Math.max(1, track.ko.endMs - track.ko.startMs));
@@ -762,24 +839,24 @@ export function evaluateBattleFrame(
         continue;
       }
       if (track.ko.style === 'flyout') {
-        x = baseX - dir * 0.34 * t;
-        y = BASE_Y - Math.sin(t * Math.PI) * 0.25 + t * t * 0.12;
-        rotationDeg = -dir * 520 * t;
-        scaleX = 1 - 0.14 * t;
-        scaleY = 1 - 0.14 * t;
-        opacity = 1 - Math.pow(t, 2.0);
+        const blend = Math.min(1, t * 4); // Smooth 25% pose release from impact squash
+        x = track.ko.launchX - dir * KO_FLYOUT_SPEC.travelXRatio * t;
+        y = BASE_Y - Math.sin(t * Math.PI) * KO_FLYOUT_SPEC.arcUpRatio + t * t * KO_FLYOUT_SPEC.gravityDropRatio;
+        rotationDeg = track.ko.launchRotationDeg - dir * KO_FLYOUT_SPEC.rotationDeg * t;
+        const targetScale = 1 - (1 - KO_FLYOUT_SPEC.endScale) * t;
+        scaleX = track.ko.launchScaleX * (1 - blend) + targetScale * blend;
+        scaleY = track.ko.launchScaleY * (1 - blend) + targetScale * blend;
+        opacity = 1 - Math.pow(t, KO_FLYOUT_SPEC.opacityExponent);
       } else {
-        // Normal faint: sinks downward with modest tilt & fades out
-        x = baseX - dir * 0.03 * t;
+        x = track.ko.launchX - dir * 0.03 * t;
         y = BASE_Y + 0.055 * easeInQuad(t);
-        rotationDeg = -dir * 38 * easeOutCubic(t);
+        rotationDeg = track.ko.launchRotationDeg - dir * 38 * easeOutCubic(t);
         scaleX = 1 + 0.08 * t;
         scaleY = 1 - 0.24 * t;
         opacity = 1 - Math.pow(t, 1.5);
       }
     }
 
-    // Miliastra Native Constraints Preview: quantize alpha in discrete step=32 increments (§3.2.3)!
     const finalOpacity = previewMode === 'native' ? quantizeNativeAlpha(opacity, 32) : opacity;
 
     actors.push({
@@ -810,7 +887,7 @@ export function evaluateBattleFrame(
       popups.push({
         id: p.id,
         x: p.x,
-        y: p.y - easeOutCubic(progress) * 0.055,
+        y: p.y - easeOutCubic(progress) * 0.06,
         text: p.text,
         kind: p.kind,
         progress,
@@ -827,9 +904,9 @@ export function evaluateBattleFrame(
         id: sb.id,
         x: sb.x,
         y: sb.y,
-        scale: (sb.heavy ? 1.25 : 0.92) * (0.45 + 0.75 * easeOutBack(Math.min(1, t * 1.4))),
+        scale: (sb.heavy ? 1.32 : 0.95) * (0.45 + 0.78 * easeOutBack(Math.min(1, t * 1.4))),
         opacity: previewMode === 'native' ? quantizeNativeAlpha(rawOpacity, 32) : rawOpacity,
-        rotationDeg: t * 38,
+        rotationDeg: t * 42,
         heavy: sb.heavy,
       });
     }
@@ -856,6 +933,9 @@ export function evaluateBattleFrame(
     }
   }
 
+  const reachedEnd = timeMs >= timeline.settlementTriggerMs;
+  const isSegment = timeline.script.completeness === 'segment';
+
   return {
     timeMs,
     totalDurationMs: timeline.totalDurationMs,
@@ -867,7 +947,8 @@ export function evaluateBattleFrame(
     popups,
     starbursts,
     projectiles,
-    showSettlement: timeMs >= timeline.settlementTriggerMs,
+    showSettlement: !isSegment && reachedEnd,
+    showSegmentEnd: isSegment && reachedEnd,
     outcome: timeline.script.outcome,
   };
 }

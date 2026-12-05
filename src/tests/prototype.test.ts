@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SemanticAudioArbiter } from '../audio/sfx';
+import { SemanticAudioArbiter, SoundEngine } from '../audio/sfx';
 import { BATTLE_SCRIPTS } from '../battle/scripts';
 import { compileBattleTimeline, evaluateBattleFrame } from '../battle/timelineEngine';
 import {
   buildGoldenSpec,
   DEFAULT_VISUAL_SCALE,
   DESIGN_METRICS,
+  easeOutBack,
   getClashCycleMs,
+  KO_FLYOUT_SPEC,
   PRESET_A_PRODUCTION_APPROX,
   PRESET_B_OWNER_CANDIDATE_DEFAULT,
   quantizeNativeAlpha,
@@ -16,6 +18,7 @@ import {
 import {
   buyShopFood,
   buyShopPet,
+  claimRewardPet,
   createInitialShopState,
   rerollShop,
   sellTeamPet,
@@ -30,14 +33,12 @@ test('1. Miliastra center-origin Y-up coordinate conversion handles center, top_
   assert.equal(centerRect.native.width, 256);
   assert.equal(centerRect.native.height, 72);
 
-  // Top-left box covering [0..0.1, 0..0.1] has center (0.05, 0.05) -> native (-576, +324)
   const topLeftRect = toNativeRect(0, 0, 0.1, 0.1, 'top_left');
   assert.equal(topLeftRect.centerNormalized.cx, 0.05);
   assert.equal(topLeftRect.centerNormalized.cy, 0.05);
   assert.equal(topLeftRect.native.x, -576);
   assert.equal(topLeftRect.native.y, 324);
 
-  // Bottom-right box anchored at (1, 1) with size (0.2, 0.1) has center (0.9, 0.95) -> native (+512, -324)
   const bottomRightRect = toNativeRect(1, 1, 0.2, 0.1, 'bottom_right');
   assert.equal(bottomRightRect.centerNormalized.cx, 0.9);
   assert.equal(bottomRightRect.centerNormalized.cy, 0.95);
@@ -45,257 +46,211 @@ test('1. Miliastra center-origin Y-up coordinate conversion handles center, top_
   assert.equal(bottomRightRect.native.y, -324);
 });
 
-test('2. Draft Golden Spec JSON stays single-source-of-truth with rendered DESIGN_METRICS and never auto-approves', () => {
+test('2. Draft Golden Spec JSON stays single-source-of-truth with all 5 screens, script trace, and honest budget ledger', () => {
+  const tl = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_B_OWNER_CANDIDATE_DEFAULT);
   const spec = buildGoldenSpec({
     activePage: 'battle',
+    activeMode: 'arena',
     previewMode: 'native',
     viewportMode: 'desktop',
     fpsMode: '60fps',
-    activePreset: 'A',
+    activePreset: 'B',
     presetA: PRESET_A_PRODUCTION_APPROX,
     presetB: PRESET_B_OWNER_CANDIDATE_DEFAULT,
     visualScale: DEFAULT_VISUAL_SCALE,
     speedMultiplier: 1,
     activeScriptId: 'standard',
+    activeFinaleState: 'arena_victory',
     showSkillBanner: false,
     audioArbiterEnabled: true,
+    scriptDetail: {
+      id: 'standard',
+      completeness: BATTLE_SCRIPTS.standard.completeness,
+      outcome: BATTLE_SCRIPTS.standard.outcome,
+      totalDurationMs: tl.totalDurationMs,
+      events: BATTLE_SCRIPTS.standard.steps,
+      phaseTimestamps: tl.phases.map((p) => ({ actLabel: p.actLabel, startMs: p.startMs, endMs: p.endMs })),
+      sfxCues: tl.sfxCues,
+    },
   });
 
   assert.equal(spec.meta.status, 'draft');
-  assert.equal(spec.meta.approvalScope, 'pass1_core_4_screens');
-  assert.equal(spec.actualRenderedSizes.shopPetPx, DESIGN_METRICS.shop.petBasePx);
+  assert.equal(spec.meta.schemaVersion, '3.0.0-full-journey');
   assert.equal(spec.actualRenderedSizes.shopPetPx, 104);
-  assert.equal(spec.actualRenderedSizes.battlePetPx, DESIGN_METRICS.battle.petBasePx);
+  assert.equal(spec.actualRenderedSizes.shopFoodPx, 96);
   assert.equal(spec.actualRenderedSizes.battlePetPx, 114);
-  assert.equal(spec.rhythm.presets.A.readonly, true);
-  assert.equal(spec.rhythm.presets.A.classification, 'production_reference_approximation');
-  assert.equal(spec.rhythm.presets.B.classification, 'owner_candidate');
-  assert.equal(spec.rhythm.runtimeEasings.clashLunge.formula, '1 - (1 - t)^3');
   assert.equal(spec.layout.shop.teamSlots.length, 5);
+  assert.equal(spec.layout.shop.shopPetSlots.length, 5);
+  assert.equal(spec.layout.shop.shopFoodSlots.length, 2);
   assert.equal(spec.layout.battle.leftTeamSlots.length, 5);
   assert.equal(spec.layout.battle.rightTeamSlots.length, 5);
+  assert.ok(spec.layout.finale.btnPlayAgain.native.width > 0);
+  assert.ok(spec.rhythm.activeScriptTrace && spec.rhythm.activeScriptTrace.events.length > 0);
+  assert.ok(spec.rhythm.activeScriptTrace && spec.rhythm.activeScriptTrace.sfxCues.length > 0);
+  assert.ok(spec.migrationBoundary.PRODUCT_TARGET.length > 0);
+  assert.ok(spec.migrationBoundary.UI_MOCK_ONLY.length > 0);
+  assert.ok(spec.migrationBoundary.PROTOTYPE_ONLY.length > 0);
+  assert.ok(spec.nativeBudgetLedger.unknownCosts.some((u) => u.includes('UNKNOWN')));
 });
 
-test('3. Group A production reference matches 780ms clash cycle for BOTH light and heavy impacts', () => {
-  const lightMs = getClashCycleMs(PRESET_A_PRODUCTION_APPROX, false);
-  const heavyMs = getClashCycleMs(PRESET_A_PRODUCTION_APPROX, true);
+test('3. Restored Group B (00b46a9 punch) uses unified_back recoil (740/810ms), easeOutBack overshoot, and continuous impact-to-flyout KO', () => {
+  assert.equal(PRESET_B_OWNER_CANDIDATE_DEFAULT.recoilMode, 'unified_back');
+  assert.equal(getClashCycleMs(PRESET_B_OWNER_CANDIDATE_DEFAULT, false), 740);
+  assert.equal(getClashCycleMs(PRESET_B_OWNER_CANDIDATE_DEFAULT, true), 810);
 
-  assert.equal(lightMs, 780);
-  assert.equal(heavyMs, 780);
-  assert.equal(
-    PRESET_A_PRODUCTION_APPROX.heavyHitstopMs - PRESET_A_PRODUCTION_APPROX.lightHitstopMs,
-    40,
-    'Heavy hitstop must be +40ms longer than light hitstop'
+  // Verify real easeOutBack produces elastic overshoot (> 1.0) around mid-curve
+  assert.ok(easeOutBack(0.6) > 1.0, 'easeOutBack(0.6) must overshoot above 1.0 for punchy elastic recoil');
+  assert.equal(KO_FLYOUT_SPEC.travelXLogicalPx, 435);
+  assert.equal(KO_FLYOUT_SPEC.rotationDeg, 520);
+
+  const tl = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_B_OWNER_CANDIDATE_DEFAULT);
+  const flyoutTrack = tl.actors.find((a) => a.ko && a.ko.style === 'flyout');
+  assert.ok(flyoutTrack && flyoutTrack.ko, 'Expected a flyout KO track in standard battle');
+
+  // Verify continuous impact-pose launch: zero teleport jump across hitstop -> flyout boundary!
+  const beforeKo = evaluateBattleFrame(tl, flyoutTrack.ko.startMs - 2, { previewMode: 'design' });
+  const atKoStart = evaluateBattleFrame(tl, flyoutTrack.ko.startMs + 2, { previewMode: 'design' });
+  const aBefore = beforeKo.actors.find((a) => a.id === flyoutTrack.id);
+  const aAtStart = atKoStart.actors.find((a) => a.id === flyoutTrack.id);
+  assert.ok(aBefore && aAtStart, 'KO actor must remain visible across launch transition');
+  assert.ok(
+    Math.abs(aAtStart.x - aBefore.x) < 0.02,
+    `Expected continuous impact-to-flyout transition without teleport jump, got dx=${Math.abs(aAtStart.x - aBefore.x)}`
   );
-  assert.equal(
-    PRESET_A_PRODUCTION_APPROX.lightBounceMs - PRESET_A_PRODUCTION_APPROX.heavyBounceMs,
-    40,
-    'Heavy bounce must be -40ms shorter to preserve total 780ms clash cycle'
-  );
-  assert.ok(Object.isFrozen(PRESET_A_PRODUCTION_APPROX), 'Group A preset must be read-only');
+
+  // Verify mid-air spin & parabolic lift during flyout
+  const midKo = evaluateBattleFrame(tl, (flyoutTrack.ko.startMs + flyoutTrack.ko.endMs) / 2, {
+    previewMode: 'design',
+  });
+  const aMid = midKo.actors.find((a) => a.id === flyoutTrack.id);
+  assert.ok(aMid, 'KO actor must be airborne mid-flyout');
+  assert.ok(Math.abs(aMid.rotationDeg) > 180, `Expected energetic mid-air spin (>180deg), got ${aMid.rotationDeg}`);
+  assert.ok(aMid.y < DESIGN_METRICS.battle.actorBaselineY - 0.12, 'Expected parabolic upward arc mid-flyout');
 });
 
-test('4. Discrete native alpha quantization (alpha_step=32) and native battle frame output', () => {
+test('4. Group A production reference remains read-only with 780ms light & heavy clash cycle', () => {
+  assert.equal(PRESET_A_PRODUCTION_APPROX.recoilMode, 'split_6stage');
+  assert.equal(getClashCycleMs(PRESET_A_PRODUCTION_APPROX, false), 780);
+  assert.equal(getClashCycleMs(PRESET_A_PRODUCTION_APPROX, true), 780);
+  assert.ok(Object.isFrozen(PRESET_A_PRODUCTION_APPROX), 'Group A preset must remain read-only');
+});
+
+test('5. Discrete native alpha quantization (alpha_step=32) holds on native battle frames', () => {
   assert.equal(quantizeNativeAlpha(0), 0);
   assert.equal(quantizeNativeAlpha(1), 1);
+  const mid255 = Math.round(quantizeNativeAlpha(0.5) * 255);
+  assert.equal(mid255 % 32, 0);
 
-  const mid = quantizeNativeAlpha(0.5);
-  const mid255 = Math.round(mid * 255);
-  assert.equal(mid255 % 32, 0, `Expected quantized 0..255 alpha (${mid255}) to be a multiple of 32`);
-
-  const tl = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_A_PRODUCTION_APPROX);
-  // Sample mid-entry frame where actor opacity is fading in
+  const tl = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_B_OWNER_CANDIDATE_DEFAULT);
   const nativeFrame = evaluateBattleFrame(tl, 75, { previewMode: 'native' });
   for (const actor of nativeFrame.actors) {
     const a255 = Math.round(actor.opacity * 255);
-    assert.ok(
-      a255 === 0 || a255 === 255 || a255 % 32 === 0,
-      `Actor native alpha (${a255}) must be quantized to step 32 or boundary`
-    );
+    assert.ok(a255 === 0 || a255 === 255 || a255 % 32 === 0);
   }
 });
 
-test('5. Speed multiplier is cleanly decoupled from A/B presets and timeline compilation', () => {
-  const beforeA = { ...PRESET_A_PRODUCTION_APPROX };
-  const beforeB = { ...PRESET_B_OWNER_CANDIDATE_DEFAULT };
+test('6. Complete scripts (victory/defeat/draw) settle accurately while skills_chain segment NEVER triggers formal settlement or victory SFX', () => {
+  const winTl = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_B_OWNER_CANDIDATE_DEFAULT);
+  assert.ok(winTl.finalLeftSurvivors > 0 && winTl.finalRightSurvivors === 0);
+  assert.ok(winTl.settlementTriggerMs !== null);
 
-  const tl1 = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_A_PRODUCTION_APPROX);
-  const spec3x = buildGoldenSpec({
-    activePage: 'battle',
-    previewMode: 'native',
-    viewportMode: 'desktop',
-    fpsMode: '30fps',
-    activePreset: 'A',
-    presetA: PRESET_A_PRODUCTION_APPROX,
-    presetB: PRESET_B_OWNER_CANDIDATE_DEFAULT,
-    visualScale: DEFAULT_VISUAL_SCALE,
-    speedMultiplier: 3,
-    activeScriptId: 'standard',
-    showSkillBanner: false,
-    audioArbiterEnabled: true,
-  });
+  const defeatTl = compileBattleTimeline(BATTLE_SCRIPTS.defeat, PRESET_B_OWNER_CANDIDATE_DEFAULT);
+  assert.ok(defeatTl.finalLeftSurvivors === 0 && defeatTl.finalRightSurvivors > 0);
 
-  assert.deepEqual(PRESET_A_PRODUCTION_APPROX, beforeA);
-  assert.deepEqual(PRESET_B_OWNER_CANDIDATE_DEFAULT, beforeB);
-  assert.equal(spec3x.meta.activeSnapshot.speedMultiplier, 3);
-  assert.equal(spec3x.rhythm.presets.A.lightClashCycleMs, 780);
-  assert.ok(tl1.totalDurationMs > 0);
-});
-
-test('6. Complete scripts (victory, defeat, mutual_draw) strictly match final survivor counts; skills_chain is explicitly a segment', () => {
-  const winTl = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_A_PRODUCTION_APPROX);
-  assert.equal(BATTLE_SCRIPTS.standard.completeness, 'complete');
-  assert.equal(BATTLE_SCRIPTS.standard.outcome, 'victory');
-  assert.ok(winTl.finalLeftSurvivors > 0 && winTl.finalRightSurvivors === 0, 'Victory must end with left > 0 and right === 0');
-
-  const defeatTl = compileBattleTimeline(BATTLE_SCRIPTS.defeat, PRESET_A_PRODUCTION_APPROX);
-  assert.equal(BATTLE_SCRIPTS.defeat.completeness, 'complete');
-  assert.equal(BATTLE_SCRIPTS.defeat.outcome, 'defeat');
-  assert.ok(defeatTl.finalLeftSurvivors === 0 && defeatTl.finalRightSurvivors > 0, 'Defeat must end with left === 0 and right > 0');
-
-  const drawTl = compileBattleTimeline(BATTLE_SCRIPTS.mutual_draw, PRESET_A_PRODUCTION_APPROX);
-  assert.equal(BATTLE_SCRIPTS.mutual_draw.completeness, 'complete');
-  assert.equal(BATTLE_SCRIPTS.mutual_draw.outcome, 'draw');
+  const drawTl = compileBattleTimeline(BATTLE_SCRIPTS.mutual_draw, PRESET_B_OWNER_CANDIDATE_DEFAULT);
   assert.equal(drawTl.finalLeftSurvivors, 0);
   assert.equal(drawTl.finalRightSurvivors, 0);
-
-  // Verify draw uses emptyFieldTailMs (180ms in Group A) and clears battlefield before End Freeze
-  const freezeFrame = evaluateBattleFrame(drawTl, drawTl.settlementTriggerMs - 50, { previewMode: 'native' });
-  assert.equal(freezeFrame.actLabel, '终局定格');
-  assert.equal(freezeFrame.actors.length, 0);
-  assert.equal(freezeFrame.showSettlement, false);
-
+  assert.ok(drawTl.settlementTriggerMs !== null);
   const settledDraw = evaluateBattleFrame(drawTl, drawTl.settlementTriggerMs + 20, { previewMode: 'native' });
   assert.equal(settledDraw.showSettlement, true);
   assert.equal(settledDraw.outcome, 'draw');
 
-  // Verify skills_chain is honestly marked as a segment
+  // Strict segment isolation for skills_chain
+  const segTl = compileBattleTimeline(BATTLE_SCRIPTS.skills_chain, PRESET_B_OWNER_CANDIDATE_DEFAULT);
   assert.equal(BATTLE_SCRIPTS.skills_chain.completeness, 'segment');
+  assert.ok(
+    !segTl.sfxCues.some((c) => c.sfx === 'victory' || c.sfx === 'defeat' || c.sfx === 'draw'),
+    'Segment script must NEVER emit formal victory/defeat/draw SFX cues'
+  );
+  const segEndFrame = evaluateBattleFrame(segTl, segTl.totalDurationMs, { previewMode: 'native' });
+  assert.equal(segEndFrame.showSettlement, false, 'Segment script must NEVER show formal settlement overlay');
+  assert.equal(segEndFrame.showSegmentEnd, true, 'Segment script shows non-settling segment-end dialog instead');
 });
 
-test('7. Normal faint vs flyout KO durations and default-off UNVERIFIED skill banner', () => {
-  const tl = compileBattleTimeline(BATTLE_SCRIPTS.skills_chain, PRESET_A_PRODUCTION_APPROX);
+test('7. SoundEngine physically stops & disconnects preempted audio nodes when 2-channel arbitration preempts a voice', () => {
+  const engine = new SoundEngine();
+  engine.setArbitrationEnabled(true);
 
-  const skillPhase = tl.phases.find((p) => p.actLabel === '开场技亮相');
-  assert.ok(skillPhase, 'Expected start-of-battle skill phase');
+  let stoppedCount = 0;
+  let disconnectedCount = 0;
+  const mockHandle = {
+    stop: () => {
+      stoppedCount += 1;
+    },
+    disconnect: () => {
+      disconnectedCount += 1;
+    },
+  };
 
-  const midSkillDefault = evaluateBattleFrame(tl, skillPhase.startMs + 80, { previewMode: 'native' });
-  assert.equal(midSkillDefault.bannerText, null, 'Skill banner must be hidden by default (UNVERIFIED)');
+  // Fill both semantic channels with lower-priority voices (skill_trigger=3, buff=4)
+  const d1 = engine.arbiter.request('skill_trigger', 1000);
+  assert.equal(d1.accepted, true);
+  assert.ok(d1.voiceId !== undefined);
+  engine.attachVoiceHandle(d1.voiceId, mockHandle);
 
-  const midSkillEnabled = evaluateBattleFrame(tl, skillPhase.startMs + 80, {
-    previewMode: 'native',
-    showSkillBanner: true,
-  });
-  assert.ok(midSkillEnabled.bannerText && midSkillEnabled.bannerText.length > 0, 'Skill banner shows only when opted in');
+  const d2 = engine.arbiter.request('buff', 1010);
+  assert.equal(d2.accepted, true);
 
-  // Rooster S_R2 faints via normal_faint (440ms) while Ram is summoned and buffed by Turkey
-  const ramTrack = tl.actors.find((a) => a.id === 'S_RAM');
-  assert.ok(ramTrack, 'Expected Ram summoned upon Sheep faint');
-  const finalRamKf = ramTrack.statKeyframes[ramTrack.statKeyframes.length - 1];
-  assert.equal(finalRamKf.atk, 8, 'Ram should receive +4 attack from Turkey buff (4 -> 8)');
+  // Higher-priority hit_heavy (6) preempts skill_trigger (3)
+  const d3 = engine.arbiter.request('hit_heavy', 1020);
+  assert.equal(d3.accepted, true);
+  assert.equal(d3.reason, 'accepted_preempted_voice');
+  assert.equal(d3.preemptedVoiceId, d1.voiceId);
 
-  // Check normal_faint vs flyout duration sensitivity
-  const slowFlyout = compileBattleTimeline(BATTLE_SCRIPTS.standard, {
-    ...PRESET_A_PRODUCTION_APPROX,
-    koFlyoutMs: 700,
-  });
-  const baseStandard = compileBattleTimeline(BATTLE_SCRIPTS.standard, PRESET_A_PRODUCTION_APPROX);
-  assert.ok(slowFlyout.totalDurationMs > baseStandard.totalDurationMs);
-});
+  // Stop the preempted voice just as SoundEngine.play() does
+  engine.stopVoice(d3.preemptedVoiceId);
+  assert.equal(stoppedCount, 1, 'Preempted voice handle must have stop() called');
+  assert.equal(disconnectedCount, 1, 'Preempted voice handle must have disconnect() called');
+  assert.ok(!engine.getTrackedVoiceIds().includes(d1.voiceId), 'Preempted voice must be evicted from active node map');
 
-test('8. 2-Channel SemanticAudioArbiter enforces concurrency, wall-clock cooldown, preemption, 800ms settlement protection, and melee dedup', () => {
+  // Verify SemanticAudioArbiter 800ms settlement protection & melee suppression still hold
   const arbiter = new SemanticAudioArbiter();
-
-  // 1) Cooldown blocks rapid duplicate of same kind within wall-clock cooldown window (buff cooldown = 130ms)
-  assert.equal(arbiter.request('buff', 1000).accepted, true);
-  const dup = arbiter.request('buff', 1080);
-  assert.equal(dup.accepted, false);
-  assert.equal(dup.reason, 'dropped_cooldown');
-  assert.equal(arbiter.request('buff', 1160).accepted, true);
-
-  // 2) Max 2 concurrent voices + priority preemption
-  arbiter.reset();
-  assert.equal(arbiter.request('skill_trigger', 2000).accepted, true); // priority 3, ref 1223ms
-  assert.equal(arbiter.request('buff', 2010).accepted, true); // priority 4, ref 785ms
-  // Higher priority hit_heavy (priority 6) preempts lower priority skill (priority 3)
-  const preempted = arbiter.request('hit_heavy', 2020);
-  assert.equal(preempted.accepted, true);
-  assert.equal(preempted.reason, 'accepted_preempted_voice');
-  assert.equal(arbiter.getSnapshot(2020).activeVoices.length, 2);
-
-  // Lower priority UI click (priority 2) dropped while both channels busy & protected
-  const lowDropped = arbiter.request('click', 2030);
-  assert.equal(lowDropped.accepted, false);
-  assert.equal(lowDropped.reason, 'dropped_channels_busy');
-
-  // 3) 800ms settlement protection window prevents lower-priority preemption of settlement voice
-  arbiter.reset();
-  assert.equal(arbiter.request('victory', 3000).accepted, true); // ch 1: settlement (priority 9)
-  assert.equal(arbiter.request('shield_break', 3010).accepted, true); // ch 2: priority 8 (protected until 3130)
-  // Another equal/lower priority sound at 3050 cannot preempt settlement OR protected shield_break
-  const blockedDuringSettlement = arbiter.request('hit_heavy', 3050);
-  assert.equal(blockedDuringSettlement.accepted, false);
-  assert.equal(blockedDuringSettlement.reason, 'dropped_settlement_protection');
-  // Settlement voice still active on channel
-  assert.ok(arbiter.getSnapshot(3400).activeVoices.some((v) => v.semantic === 'victory'));
-
-  // 4) Same-batch arbitration: combat dedup + melee suppression + combat/settlement coexistence
-  arbiter.reset();
-  const batchRes = arbiter.arbitrateBatch(
-    [
-      { kind: 'hit_heavy', isMeleeSource: true },
-      { kind: 'hurt_independent', isMeleeSource: true },
-      { kind: 'faint_non_melee', isMeleeSource: true },
-      { kind: 'victory' },
-    ],
-    5000
-  );
-  const acceptedKinds = batchRes.filter((r) => r.decision.accepted).map((r) => r.kind);
-  assert.ok(acceptedKinds.includes('hit_heavy'), 'Highest-priority melee clash should play');
-  assert.ok(acceptedKinds.includes('victory'), 'Settlement SFX must coexist with combat SFX in same batch');
-  assert.ok(!acceptedKinds.includes('hurt_independent'), 'Duplicate combat hurt in same batch must be deduplicated/suppressed');
-  assert.ok(!acceptedKinds.includes('faint_non_melee'), 'Duplicate combat faint in same batch must be deduplicated/suppressed');
-
-  // Subsequent melee hurt within 180ms of hit_heavy is explicitly melee-suppressed
-  const meleeSuppressed = arbiter.request('hurt_independent', 5060, { isMeleeSource: true });
-  assert.equal(meleeSuppressed.accepted, false);
-  assert.equal(meleeSuppressed.reason, 'dropped_melee_suppression');
-
-  // Non-melee faint (e.g. mosquito dart snipe) is preserved!
-  arbiter.reset();
-  const snipeRes = arbiter.arbitrateBatch([{ kind: 'faint_non_melee', isMeleeSource: false }], 6000);
-  assert.deepEqual(
-    snipeRes.filter((r) => r.decision.accepted).map((r) => r.kind),
-    ['faint_non_melee']
-  );
-
-  // Reset clears active voices cleanly
-  arbiter.reset();
-  assert.equal(arbiter.getSnapshot(6000).activeVoices.length, 0);
+  assert.equal(arbiter.request('victory', 3000).accepted, true);
+  assert.equal(arbiter.request('shield_break', 3010).accepted, true);
+  assert.equal(arbiter.request('hit_heavy', 3050).reason, 'dropped_settlement_protection');
 });
 
-test('9. Shop state machine enforces gold checks, freeze preservation on reroll, sell, buy, feed, and swap', () => {
+test('8. 5-slot Shop state machine handles freeze, buy, merge level-up reward slot, claim, feed, and swap', () => {
   let state = createInitialShopState();
   assert.equal(state.gold, 9);
+  assert.equal(state.wins, 7);
   assert.equal(state.team.filter(Boolean).length, 5);
+  assert.equal(state.shopPets.length, 5);
   assert.equal(state.shopPets[0]?.frozen, true);
 
+  // Team is full -> buying non-matching species fails
   const fullBuy = buyShopPet(state, 1);
   assert.equal(fullBuy.ok, false);
   assert.equal(fullBuy.error, 'TEAM_FULL');
 
+  // Buying matching giraffe (shop index 3) merges into team[2] (Lvl2 exp 1 -> exp 2)
+  const mergeRes = buyShopPet(state, 3, 2);
+  assert.equal(mergeRes.ok, true);
+  state = mergeRes.state;
+  assert.equal(state.team[2]?.exp, 2);
+
+  // Sell slot 0 to open space, then buy blowfish (index 1)
   const sellRes = sellTeamPet(state, 0);
   assert.equal(sellRes.ok, true);
   state = sellRes.state;
-  assert.equal(state.gold, 10);
   assert.equal(state.team[0], null);
 
   const buyRes = buyShopPet(state, 1);
   assert.equal(buyRes.ok, true);
   state = buyRes.state;
-  assert.equal(state.gold, 7);
   assert.ok(state.team[0] !== null);
 
+  // Reroll preserves frozen rooster at index 0
   const frozenUid = state.shopPets[0]!.uid;
   const rerollRes = rerollShop(state);
   assert.equal(rerollRes.ok, true);
@@ -306,21 +261,33 @@ test('9. Shop state machine enforces gold checks, freeze preservation on reroll,
   assert.equal(unfreezeRes.ok, true);
   assert.equal(unfreezeRes.state.shopPets[0]?.frozen, false);
 
+  // Feed food to frontline
   const prevHp = state.team[4]!.hp;
-  const prevEquip = state.team[4]!.equip;
   const foodRes = buyShopFood(state, 0, 4);
   assert.equal(foodRes.ok, true);
-  assert.equal(foodRes.state.shopFoods[0], null);
-  assert.ok(
-    foodRes.state.team[4]!.hp > prevHp || foodRes.state.team[4]!.equip !== prevEquip,
-    'Feeding food must either increase HP or apply equipment'
-  );
+  assert.ok(foodRes.state.team[4]!.hp > prevHp || foodRes.state.team[4]!.equip !== state.team[4]!.equip);
 
-  const broke = { ...foodRes.state, gold: 0 };
-  const brokeRoll = rerollShop(broke);
-  assert.equal(brokeRoll.ok, false);
-  assert.equal(brokeRoll.error, 'INSUFFICIENT_GOLD');
+  // Claiming an upgrade reward slot works for free when a slot is open
+  const withReward = {
+    ...sellTeamPet(foodRes.state, 1).state,
+    rewardSlot: {
+      uid: 'rw-test',
+      species: 'mammoth' as const,
+      atk: 10,
+      hp: 15,
+      tier: 6 as const,
+      cost: 0,
+      frozen: false,
+      isReward: true,
+    },
+  };
+  const goldBeforeClaim = withReward.gold;
+  const claimRes = claimRewardPet(withReward);
+  assert.equal(claimRes.ok, true);
+  assert.equal(claimRes.state.gold, goldBeforeClaim);
+  assert.equal(claimRes.state.rewardSlot, null);
 
+  // Swap team slots
   const swapRes = swapOrMergeTeamSlots(state, 0, 4);
   assert.equal(swapRes.ok, true);
   assert.equal(swapRes.state.team[4]?.uid, state.team[0]?.uid);

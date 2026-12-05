@@ -49,18 +49,18 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, specCont
       aria-modal="true"
       aria-label="导出 Draft Golden Spec JSON"
     >
-      <div className="flex max-h-[86vh] w-full max-w-[780px] flex-col rounded-2xl border border-slate-600 bg-[#18202b] text-slate-100 shadow-2xl">
+      <div className="flex max-h-[86vh] w-full max-w-[820px] flex-col rounded-2xl border border-slate-600 bg-[#18202b] text-slate-100 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-700 px-5 py-3.5">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold text-white">Draft Golden Spec JSON 导出</h2>
               <span className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
                 <FileWarning className="h-3 w-3" />
-                STATUS: DRAFT · PASS 1
+                STATUS: DRAFT · 3.0.0-full-journey
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              与四页实际渲染尺寸、中心原点千星坐标换算、A/B 节奏预设、真实 JS 缓动公式及原生预算估算严格同源（需 Owner 评审后定稿）
+              含全旅程五页真实坐标尺寸、A/B 节奏曲线与实跑 JS 缓动、完整剧本事件/SFX 时间戳、三类迁移边界与诚实原生预算台账（经 Owner 评审后定稿）
             </p>
           </div>
           <button
@@ -92,7 +92,7 @@ export const SpecExportModal: React.FC<SpecExportModalProps> = ({ open, specCont
           <button
             type="button"
             onClick={handleDownload}
-            className="flex items-center gap-1.5 rounded-lg bg-[#FF7913] px-4 py-2 text-xs font-bold text-white hover:bg-[#ff8a2e] whitespace-nowrap"
+            className="flex items-center gap-1.5 rounded-lg bg-[#FF7C18] px-4 py-2 text-xs font-bold text-white hover:bg-[#ff8a2e] whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
             下载 sap-golden-spec-draft.json
