@@ -240,6 +240,12 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const rightTotalCount = script.rightTeam.length;
   const opponentNameLabel = gameMode === 'solo_room' ? '3号席位（AI）' : script.rightPlayerName;
 
+  // Strictly cap concurrent skill glow nodes to <= 2 (maps directly to production SkillGlow1 / SkillGlow2: 106056 / 106025)
+  const activeSkillGlowIds = frame.actors
+    .filter((a) => a.highlighted && (isNative ? quantizeNativeAlpha(a.opacity) : a.opacity) > 0)
+    .slice(0, 2)
+    .map((a) => a.id);
+
   return (
     <div
       className="sap-stage-light relative h-full w-full overflow-hidden select-none"
@@ -273,10 +279,18 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           </div>
         )}
 
-        {/* Actors Layer (Full 5v5 Lineup with 2- and 3-digit Stat Support) */}
+        {/* Actors Layer (Full 5v5 Lineup with 2- and 3-digit Stat Support; SkillGlow1/2 underneath, <=2 concurrent) */}
         {frame.actors.map((actor) => {
           const actorAlpha = isNative ? quantizeNativeAlpha(actor.opacity) : actor.opacity;
           if (actorAlpha <= 0) return null;
+
+          const glowSlotIdx = activeSkillGlowIds.indexOf(actor.id);
+          const hasUnderGlow = glowSlotIdx !== -1;
+          const hopOffsetPx = actor.highlighted ? -7 : 0;
+          const hlScale = actor.highlighted ? 1.07 : 1;
+          const finalScaleX = actor.scaleX * hlScale;
+          const finalScaleY = actor.scaleY * hlScale;
+          const glowAlpha = isNative ? quantizeNativeAlpha(actorAlpha * 0.85) : actorAlpha * 0.85;
 
           return (
             <div
@@ -288,15 +302,26 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 left: `${actor.x * 100}%`,
                 top: `${actor.y * 100}%`,
                 opacity: isNative ? 1 : actorAlpha,
-                transform: `translate(-50%, -62%) rotate(${actor.rotationDeg.toFixed(1)}deg) scale(${actor.scaleX.toFixed(
+                transform: `translate(-50%, calc(-62% + ${hopOffsetPx}px)) rotate(${actor.rotationDeg.toFixed(1)}deg) scale(${finalScaleX.toFixed(
                   3
-                )}, ${actor.scaleY.toFixed(3)})`,
+                )}, ${finalScaleY.toFixed(3)})`,
               }}
             >
-              {actor.highlighted && (
+              {/* Soft underneath radial pulsing glow (Production SkillGlow1/2: 106056 / 106025, <=2 concurrent, never occludes sprite/badges) */}
+              {hasUnderGlow && (
                 <div
-                  className="absolute -inset-2 rounded-full border-[4px] border-[#FFE234]"
-                  style={{ opacity: actorAlpha }}
+                  aria-hidden="true"
+                  data-testid={`battle-skill-glow-${glowSlotIdx + 1}`}
+                  data-skill-glow-slot={glowSlotIdx === 0 ? 'SkillGlow1' : 'SkillGlow2'}
+                  data-native-asset="106056,106025"
+                  className="animate-sap-skill-glow pointer-events-none absolute left-1/2 top-[56%] z-0 rounded-full"
+                  style={{
+                    width: `${Math.round(petPx * 1.48)}px`,
+                    height: `${Math.round(petPx * 1.18)}px`,
+                    opacity: glowAlpha,
+                    background:
+                      'radial-gradient(ellipse at center, rgba(255, 232, 92, 0.78) 0%, rgba(255, 190, 40, 0.42) 44%, rgba(255, 184, 28, 0) 74%)',
+                  }}
                 />
               )}
 
@@ -314,14 +339,16 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 )}
               </div>
 
-              <PetSprite
-                species={actor.species}
-                facing={actor.side === 'left' ? 'right' : 'left'}
-                size={petPx}
-                hitFlash={actor.hitFlash > 0.2}
-                previewMode={previewMode}
-                alpha={actorAlpha}
-              />
+              <div className="relative z-10">
+                <PetSprite
+                  species={actor.species}
+                  facing={actor.side === 'left' ? 'right' : 'left'}
+                  size={petPx}
+                  hitFlash={actor.hitFlash > 0.2}
+                  previewMode={previewMode}
+                  alpha={actorAlpha}
+                />
+              </div>
 
               <div className="-mt-3 z-20">
                 <StatBadges
@@ -713,7 +740,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
           setConfirmExit(false);
           setMenuOpen((v) => !v);
         }}
-        className="sap-icon-btn absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[13px] text-[#111111]"
+        className="sap-icon-btn absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[13px] text-[#632708]"
         style={{
           left: `${metrics.topRightMenuBtn.nx * 100}%`,
           top: `${metrics.topRightMenuBtn.ny * 100}%`,
@@ -727,14 +754,14 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       {/* Official Compact Battle Menu Popover (Preserves step forward/back, replay, skip, safe return home) */}
       {menuOpen && (
         <div
-          className={`sap-cream-panel animate-sap-pop absolute right-[1.8%] top-[12.5%] z-30 flex w-60 flex-col gap-2 rounded-2xl border-[3.5px] border-[#111111] p-3 ${
+          className={`sap-cream-panel animate-sap-pop absolute right-[1.8%] top-[12.5%] z-30 flex w-64 flex-col gap-2 rounded-2xl border-[3.5px] border-[#111111] p-3 ${
             isNative ? 'shadow-[0_8px_0_rgba(17,17,17,0.28)]' : 'shadow-[0_0_0_3px_#FFFFFF]'
           }`}
         >
           <button
             type="button"
             onClick={handleSkipBattle}
-            className="flex items-center justify-center gap-1.5 rounded-xl border-[2.5px] border-[#111111] bg-[#FF7C18] py-2 text-sm font-black text-white hover:bg-[#ff8a2e]"
+            className="flex items-center justify-center gap-1.5 rounded-xl border-[2.5px] border-[#111111] bg-[#FF7C18] py-2 text-sm font-extrabold text-[#632708] hover:bg-[#ff8a2e]"
           >
             <SkipForward className="h-4 w-4 stroke-[2.8]" />
             跳过战斗
@@ -794,13 +821,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
               返回大厅
             </button>
           ) : (
-            <div className="space-y-1.5 rounded-xl border-2 border-[#E53535] bg-[#FFF0EE] p-2 text-center">
-              <div className="text-[11px] font-black text-[#8B1A1A]">确认离开战斗返回大厅？</div>
-              <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-2 rounded-xl border-2 border-[#E53535] bg-[#FFF0EE] p-2.5 text-center">
+              <div className="text-xs font-black text-[#8B1A1A]">确认返回大厅？</div>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setConfirmExit(false)}
-                  className="rounded-lg border-2 border-[#111111] bg-[#F4F4F1] py-1 text-xs font-black text-[#111111]"
+                  className="flex h-12 min-h-[48px] items-center justify-center rounded-xl border-2 border-[#111111] bg-[#F4F4F1] text-sm font-extrabold text-[#26170B]"
                 >
                   取消
                 </button>
@@ -812,9 +839,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                     setConfirmExit(false);
                     onReturnHome();
                   }}
-                  className="rounded-lg border-2 border-[#111111] bg-[#E53535] py-1 text-xs font-black text-white"
+                  className="flex h-12 min-h-[48px] items-center justify-center rounded-xl border-2 border-[#111111] bg-[#E53535] text-sm font-extrabold text-white"
                 >
-                  确认退出
+                  确认返回
                 </button>
               </div>
             </div>
@@ -880,7 +907,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 }}
                 className="sap-orange-btn flex h-12 flex-1 items-center justify-center rounded-2xl"
               >
-                <span className="sap-stroke-md text-white text-lg font-black">返回商店</span>
+                <span className="sap-orange-btn-label text-lg leading-none">返回商店</span>
               </button>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { ANIMAL_CATALOG, EquipId, FOOD_CATALOG, FoodId, PetSpeciesId } from '../data/animals';
 import { PreviewMode } from '../spec/goldenSpec';
 import { EquipSticker, FoodSprite, PetSprite, StatBadges, TierDie } from './PetSprite';
@@ -30,6 +30,7 @@ const CATEGORY_META: Array<{ id: AlmanacCategory; label: string; prodTotal: numb
   { id: 'equip', label: '装备', prodTotal: 11 },
 ];
 
+const TIERS: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6> = [1, 2, 3, 4, 5, 6];
 const SUMMON_IDS = new Set<PetSpeciesId>(['ram', 'bee', 'zombie_cricket']);
 
 const EQUIP_SAMPLES: AlmanacEntry[] = [
@@ -88,7 +89,6 @@ function buildAlmanacEntries(): AlmanacEntry[] {
 }
 
 const ALL_SAMPLE_ENTRIES = buildAlmanacEntries();
-const PAGE_SIZE = 12;
 
 interface AlmanacModalProps {
   open: boolean;
@@ -96,24 +96,28 @@ interface AlmanacModalProps {
   onClose: () => void;
 }
 
+/**
+ * Steam-Original 1–6 Tier Row Almanac (PRODUCT_TARGET visual structure; UI_MOCK_ONLY representative samples).
+ * Left: Clear large Tier 1–6 die row headers + compact horizontal large-icon strips (no heavy 4x3 text cards).
+ * Right: Fixed Detail Inspector panel; retains all 5 categories / 106-item taxonomy semantics.
+ */
 export const AlmanacModal: React.FC<AlmanacModalProps> = ({ open, previewMode, onClose }) => {
   const [category, setCategory] = useState<AlmanacCategory>('all');
-  const [tierFilter, setTierFilter] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6>(0);
-  const [pageIdx, setPageIdx] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string>(ALL_SAMPLE_ENTRIES[0].key);
 
   const filtered = useMemo(() => {
-    return ALL_SAMPLE_ENTRIES.filter((item) => {
-      if (category !== 'all' && item.category !== category) return false;
-      if (tierFilter !== 0 && item.tier !== tierFilter) return false;
-      return true;
-    });
-  }, [category, tierFilter]);
+    if (category === 'all') return ALL_SAMPLE_ENTRIES;
+    return ALL_SAMPLE_ENTRIES.filter((item) => item.category === category);
+  }, [category]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(pageIdx, totalPages - 1);
-  const pageItems = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
-  const selected = filtered.find((i) => i.key === selectedKey) ?? pageItems[0] ?? ALL_SAMPLE_ENTRIES[0];
+  const rowsByTier = useMemo(() => {
+    return TIERS.map((tier) => ({
+      tier,
+      items: filtered.filter((item) => item.tier === tier),
+    }));
+  }, [filtered]);
+
+  const selected = filtered.find((i) => i.key === selectedKey) ?? filtered[0] ?? ALL_SAMPLE_ENTRIES[0];
 
   if (!open) return null;
 
@@ -125,20 +129,21 @@ export const AlmanacModal: React.FC<AlmanacModalProps> = ({ open, previewMode, o
   return (
     <div
       className="absolute inset-0 z-40 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(18, 42, 20, 0.44)' }}
+      style={{ backgroundColor: 'rgba(18, 42, 20, 0.4)' }}
       role="dialog"
       aria-modal="true"
       aria-label="乌龟包图鉴"
+      data-testid="almanac-modal"
     >
       <div
-        className={`sap-cream-panel animate-sap-pop flex h-[612px] w-[960px] flex-col overflow-hidden rounded-[26px] border-[4px] border-[#111111] ${cardShadow}`}
+        className={`sap-cream-panel animate-sap-pop flex h-[624px] w-[1000px] flex-col overflow-hidden rounded-[26px] border-[4px] border-[#111111] ${cardShadow}`}
       >
         {/* Top Comic Header */}
         <div className="flex shrink-0 items-center justify-between border-b-[3px] border-[#111111] bg-[#FF9E2C] px-5 py-2.5">
-          <div className="flex items-baseline gap-3">
-            <h2 className="sap-stroke-md text-white text-2xl font-black">乌龟包图鉴</h2>
-            <span className="rounded-lg border-2 border-[#111111] bg-[#FFF8E8] px-2.5 py-0.5 text-xs font-black text-[#4A2D12]">
-              龟包全览 · 106 项
+          <div className="flex items-center gap-3">
+            <h2 className="sap-orange-btn-label text-2xl leading-none">乌龟包图鉴</h2>
+            <span className="rounded-lg border-2 border-[#111111] bg-[#FFF8E8] px-2.5 py-0.5 text-xs font-extrabold text-[#4A2D12]">
+              5 类 · 106 项（1–6 阶图标视图）
             </span>
           </div>
           <button
@@ -154,8 +159,8 @@ export const AlmanacModal: React.FC<AlmanacModalProps> = ({ open, previewMode, o
           </button>
         </div>
 
-        {/* Category Tabs (106-item Taxonomy) + Tier 1-6 Dice Filter */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-[2.5px] border-[#DFD2B8] bg-[#F5ECD7] px-4 py-2">
+        {/* 5-Category 106-Item Taxonomy Tabs */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b-[2.5px] border-[#DFD2B8] bg-[#F5ECD7] px-4 py-2">
           <div className="flex items-center gap-1.5" role="tablist" aria-label="图鉴分类">
             {CATEGORY_META.map((cat) => (
               <button
@@ -166,11 +171,10 @@ export const AlmanacModal: React.FC<AlmanacModalProps> = ({ open, previewMode, o
                 onClick={() => {
                   sfx.play('click');
                   setCategory(cat.id);
-                  setPageIdx(0);
                 }}
-                className={`rounded-xl border-[2.5px] border-[#111111] px-2.5 py-1 text-xs font-black transition-transform active:scale-95 whitespace-nowrap ${
+                className={`rounded-xl border-[2.5px] border-[#111111] px-3 py-1.5 text-xs font-extrabold transition-transform active:scale-95 whitespace-nowrap ${
                   category === cat.id
-                    ? 'bg-[#FF7C18] text-white'
+                    ? 'bg-[#FF7C18] text-[#632708] shadow-[inset_0_-2.5px_0_#D45806]'
                     : 'bg-[#FFFDF7] text-[#26170B] hover:bg-white'
                 }`}
               >
@@ -178,145 +182,95 @@ export const AlmanacModal: React.FC<AlmanacModalProps> = ({ open, previewMode, o
               </button>
             ))}
           </div>
-
-          <div className="flex items-center gap-1" role="group" aria-label="阶位筛选">
-            <button
-              type="button"
-              onClick={() => {
-                sfx.play('click');
-                setTierFilter(0);
-                setPageIdx(0);
-              }}
-              className={`rounded-lg border-[2.5px] border-[#111111] px-2 py-1 text-xs font-black ${
-                tierFilter === 0 ? 'bg-[#4AA828] text-white' : 'bg-[#FFFDF7] text-[#26170B]'
-              }`}
-            >
-              全阶
-            </button>
-            {([1, 2, 3, 4, 5, 6] as const).map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                onClick={() => {
-                  sfx.play('click');
-                  setTierFilter(tier);
-                  setPageIdx(0);
-                }}
-                aria-label={`筛选 ${tier} 阶`}
-                className={`rounded-lg border-[2px] p-0.5 transition-transform active:scale-95 ${
-                  tierFilter === tier
-                    ? 'border-[#FF7C18] bg-[#FFE19C] scale-105'
-                    : 'border-transparent hover:bg-[#EAE0C8]'
-                }`}
-              >
-                <TierDie tier={tier} scale={0.68} previewMode={previewMode} />
-              </button>
-            ))}
-          </div>
+          <span className="text-xs font-bold text-[#6E5434] whitespace-nowrap">
+            当前展示 {filtered.length} 项代表样本
+          </span>
         </div>
 
-        {/* Main Split: Compact Icon Grid (left) + Detail Inspector (right) */}
-        <div className="flex min-h-0 flex-1 gap-4 p-3.5">
-          {/* Left Compact Grid + Pagination */}
-          <div className="flex min-h-0 flex-1 flex-col justify-between">
-            <div className="grid grid-cols-4 gap-2">
-              {pageItems.map((item) => {
-                const isSelected = selected?.key === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => {
-                      sfx.play('click');
-                      setSelectedKey(item.key);
-                    }}
-                    className={`relative flex flex-col items-center justify-between rounded-2xl border-[3px] px-2 py-1.5 transition-transform active:scale-95 ${
-                      isSelected
-                        ? 'border-[#FF7C18] bg-[#FFE9B8] -translate-y-0.5'
-                        : 'border-[#111111] bg-[#F5ECD7] hover:bg-[#FAF3E2]'
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <TierDie tier={item.tier} scale={0.6} previewMode={previewMode} />
-                      <span className="truncate text-xs font-black text-[#26170B]">{item.name}</span>
-                    </div>
-                    <div className="my-0.5 flex h-[48px] items-center justify-center">
-                      {item.petId && <PetSprite species={item.petId} size={48} previewMode={previewMode} />}
-                      {item.foodId && <FoodSprite foodId={item.foodId} size={44} previewMode={previewMode} />}
-                      {item.equipId && <EquipSticker equip={item.equipId} scale={1.25} />}
-                    </div>
-                    <div className="flex h-[26px] items-center justify-center">
-                      {item.atk !== undefined && item.hp !== undefined ? (
-                        <StatBadges atk={item.atk} hp={item.hp} scale={0.6} previewMode={previewMode} />
-                      ) : (
-                        <span className="rounded-md bg-[#E5D6B7] px-2 py-0.5 text-[11px] font-black text-[#4A2D12]">
-                          {item.tag}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+        {/* Main Split: Steam 1–6 Tier Horizontal Compact Big-Icon Rows (left) + Fixed Detail Inspector (right) */}
+        <div className="flex min-h-0 flex-1 gap-3.5 p-3.5">
+          {/* Left: 1–6 Tier Rows */}
+          <div
+            data-testid="almanac-tier-rows"
+            className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1.5 py-0.5"
+          >
+            {rowsByTier.map(({ tier, items }) => (
+              <div
+                key={`tier-row-${tier}`}
+                data-testid={`almanac-tier-row-${tier}`}
+                className="flex shrink-0 items-center gap-3 rounded-2xl border-[2.5px] border-[#D9C9A8] bg-[#F7EEDB] px-3 py-2"
+              >
+                {/* Left Clear Large Tier Die (1–6) */}
+                <div
+                  className="flex w-[48px] shrink-0 items-center justify-center"
+                  aria-label={`第 ${tier} 阶`}
+                >
+                  <TierDie tier={tier} scale={1.08} previewMode={previewMode} />
+                </div>
 
-            {/* Pagination Footer */}
-            <div className="mt-2 flex shrink-0 items-center justify-between border-t-2 border-[#E3D7BF] pt-2">
-              <span className="text-xs font-bold text-[#5C452D]">
-                当前收录展示 {filtered.length} 项 · 龟包共 106 项
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={safePage === 0}
-                  onClick={() => {
-                    sfx.play('click');
-                    setPageIdx((p) => Math.max(0, p - 1));
-                  }}
-                  aria-label="上一页"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border-[2.5px] border-[#111111] bg-[#F4F4F1] text-[#111111] disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-4 w-4 stroke-[3]" />
-                </button>
-                <span className="min-w-[54px] text-center text-xs font-black tabular-nums text-[#26170B]">
-                  {safePage + 1} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages - 1}
-                  onClick={() => {
-                    sfx.play('click');
-                    setPageIdx((p) => Math.min(totalPages - 1, p + 1));
-                  }}
-                  aria-label="下一页"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border-[2.5px] border-[#111111] bg-[#F4F4F1] text-[#111111] disabled:opacity-40"
-                >
-                  <ChevronRight className="h-4 w-4 stroke-[3]" />
-                </button>
+                {/* Vertical Divider */}
+                <div className="h-11 w-[2px] shrink-0 rounded-full bg-[#DFCFAE]" aria-hidden="true" />
+
+                {/* Right Horizontal Compact Large-Icon Strip (never clips or overlaps adjacent tier rows) */}
+                {items.length > 0 ? (
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    {items.map((item) => {
+                      const isSelected = selected?.key === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          title={item.name}
+                          aria-label={`${item.name}（第 ${item.tier} 阶）`}
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            sfx.play('click');
+                            setSelectedKey(item.key);
+                          }}
+                          className={`relative flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-2xl border-[3px] transition-transform active:scale-95 ${
+                            isSelected
+                              ? 'z-10 border-[#FF7C18] bg-[#FFE7AA] scale-[1.04] shadow-[0_2px_0_rgba(99,39,8,0.22)]'
+                              : 'border-[#C9B794] bg-[#FFFBF0] hover:border-[#8C6A3E] hover:bg-white'
+                          }`}
+                        >
+                          {item.petId && <PetSprite species={item.petId} size={46} previewMode={previewMode} />}
+                          {item.foodId && <FoodSprite foodId={item.foodId} size={42} previewMode={previewMode} />}
+                          {item.equipId && <EquipSticker equip={item.equipId} scale={1.3} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="text-xs font-bold text-[#9A8463]">本分类暂无 {tier} 阶代表样本</span>
+                )}
               </div>
-            </div>
+            ))}
           </div>
 
-          {/* Right Detail Inspector Card */}
+          {/* Right: Fixed Detail Inspector Panel */}
           {selected && (
-            <div className="flex w-[270px] shrink-0 flex-col items-center justify-between rounded-2xl border-[3px] border-[#111111] bg-[#F5ECD7] p-4 text-center">
+            <div
+              data-testid="almanac-detail-panel"
+              className="flex w-[278px] shrink-0 flex-col items-center justify-between rounded-2xl border-[3px] border-[#111111] bg-[#F5ECD7] p-4 text-center"
+            >
               <div className="flex w-full items-center justify-between">
-                <TierDie tier={selected.tier} scale={0.95} previewMode={previewMode} />
-                <span className="rounded-lg border-2 border-[#111111] bg-[#FFCC4D] px-2.5 py-0.5 text-xs font-black text-[#26170B]">
+                <TierDie tier={selected.tier} scale={1.0} previewMode={previewMode} />
+                <span className="rounded-lg border-2 border-[#111111] bg-[#FFCC4D] px-2.5 py-0.5 text-xs font-extrabold text-[#26170B]">
                   {selected.tag}
                 </span>
               </div>
 
-              <div className="my-1.5 flex h-[122px] w-[122px] items-center justify-center rounded-full border-[3px] border-[#D7C7A3] bg-[#FFF9EA]">
-                {selected.petId && <PetSprite species={selected.petId} size={108} previewMode={previewMode} />}
-                {selected.foodId && <FoodSprite foodId={selected.foodId} size={100} previewMode={previewMode} />}
-                {selected.equipId && <EquipSticker equip={selected.equipId} scale={2.35} />}
+              <div className="my-1.5 flex h-[126px] w-[126px] items-center justify-center rounded-full border-[3px] border-[#D7C7A3] bg-[#FFF9EA]">
+                {selected.petId && <PetSprite species={selected.petId} size={110} previewMode={previewMode} />}
+                {selected.foodId && <FoodSprite foodId={selected.foodId} size={102} previewMode={previewMode} />}
+                {selected.equipId && <EquipSticker equip={selected.equipId} scale={2.4} />}
               </div>
 
-              <div className="space-y-2 w-full">
+              <div className="w-full space-y-2.5">
                 <h3 className="text-2xl font-black text-[#26170B]">{selected.name}</h3>
                 {selected.atk !== undefined && selected.hp !== undefined && (
                   <div className="flex justify-center">
-                    <StatBadges atk={selected.atk} hp={selected.hp} scale={0.95} previewMode={previewMode} />
+                    <StatBadges atk={selected.atk} hp={selected.hp} scale={0.96} previewMode={previewMode} />
                   </div>
                 )}
                 <div className="rounded-xl border-[2.5px] border-[#111111] bg-[#FFFDF7] p-3 text-left text-sm font-bold leading-relaxed text-[#3A2410]">

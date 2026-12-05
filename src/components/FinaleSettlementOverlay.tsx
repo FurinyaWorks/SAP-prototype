@@ -224,8 +224,8 @@ export const FinaleSettlementOverlay: React.FC<FinaleSettlementOverlayProps> = (
                   sfx.play(opt.id === 'arena_victory' || opt.id === 'solo_champion' ? 'victory' : 'defeat');
                   onSelectFinaleState(opt.id);
                 }}
-                className={`rounded-xl border-[2.5px] border-[#111111] px-2.5 py-1 text-xs font-black transition-transform active:scale-95 ${
-                  finaleState === opt.id ? 'bg-[#FF7C18] text-white' : 'bg-[#F4F4F1] text-[#111111] hover:bg-white'
+                className={`rounded-xl border-[2.5px] border-[#111111] px-2.5 py-1 text-xs font-extrabold transition-transform active:scale-95 ${
+                  finaleState === opt.id ? 'bg-[#FF7C18] text-[#632708]' : 'bg-[#F4F4F1] text-[#111111] hover:bg-white'
                 }`}
               >
                 {opt.label}
@@ -257,7 +257,7 @@ export const FinaleSettlementOverlay: React.FC<FinaleSettlementOverlayProps> = (
             }}
             className="sap-orange-btn flex h-14 flex-1 items-center justify-center rounded-2xl px-8 whitespace-nowrap"
           >
-            <span className="sap-stroke-md text-white text-2xl font-black tracking-wide">再来一局</span>
+            <span className="sap-orange-btn-label text-2xl leading-none">再来一局</span>
           </button>
 
           <button

@@ -145,8 +145,8 @@ export const TeamNameModal: React.FC<TeamNameModalProps> = ({
                       sfx.play('click');
                       setPrefixIdx(idx);
                     }}
-                    className={`rounded-xl border-[2.5px] border-[#111111] py-2.5 text-base font-black transition-transform active:scale-95 ${
-                      prefixIdx === idx ? 'bg-[#FF7C18] text-white' : 'bg-[#F5ECD7] text-[#26170B] hover:bg-white'
+                    className={`rounded-xl border-[2.5px] border-[#111111] py-2.5 text-base font-extrabold transition-transform active:scale-95 ${
+                      prefixIdx === idx ? 'bg-[#FF7C18] text-[#632708]' : 'bg-[#F5ECD7] text-[#26170B] hover:bg-white'
                     }`}
                   >
                     {opt.label}
@@ -200,8 +200,8 @@ export const TeamNameModal: React.FC<TeamNameModalProps> = ({
               }}
               className="sap-orange-btn flex h-13 flex-1 items-center justify-center gap-2 rounded-2xl px-6 whitespace-nowrap"
             >
-              <span className="sap-stroke-md text-white text-2xl font-black">确认出战</span>
-              <Swords className="h-6 w-6 text-[#5A2404] stroke-[2.8]" />
+              <span className="sap-orange-btn-label text-2xl leading-none">确认出战</span>
+              <Swords className="h-6 w-6 text-[#632708] stroke-[2.8]" />
             </button>
           </div>
         </div>

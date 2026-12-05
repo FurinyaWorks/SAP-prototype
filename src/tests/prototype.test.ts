@@ -89,6 +89,10 @@ test('2. Draft Golden Spec JSON stays single-source-of-truth with all 5 screens,
   assert.equal(spec.layout.shop.shopFoodSlots.length, 2);
   assert.equal(spec.layout.battle.leftTeamSlots.length, 5);
   assert.equal(spec.layout.battle.rightTeamSlots.length, 5);
+  assert.ok(spec.layout.home.btnExit.native.height >= 48, 'Home exit button must satisfy >=48px touch target');
+  assert.equal(spec.layout.home.btnExit.migrationTag, 'UI_MOCK_ONLY');
+  assert.equal(spec.typography.tiers.button.fill, '#632708');
+  assert.equal(spec.typography.tiers.button.strokePx, 0);
   assert.ok(spec.layout.finale.btnPlayAgain.native.width > 0);
   assert.ok(spec.rhythm.activeScriptTrace && spec.rhythm.activeScriptTrace.events.length > 0);
   assert.ok(spec.rhythm.activeScriptTrace && spec.rhythm.activeScriptTrace.sfxCues.length > 0);

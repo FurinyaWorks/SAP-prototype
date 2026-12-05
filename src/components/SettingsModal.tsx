@@ -67,9 +67,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     sfx.play('click');
                     onChangeSpeed(sp);
                   }}
-                  className={`min-w-[52px] rounded-xl border-[3px] border-[#111111] px-3 py-1.5 text-base font-black tabular-nums transition-transform active:scale-95 ${
+                  className={`min-w-[52px] rounded-xl border-[3px] border-[#111111] px-3 py-1.5 text-base font-extrabold tabular-nums transition-transform active:scale-95 ${
                     speedMultiplier === sp
-                      ? 'bg-[#FF7C18] text-white shadow-[inset_0_-3px_0_#D45806]'
+                      ? 'bg-[#FF7C18] text-[#632708] shadow-[inset_0_-3px_0_#D45806]'
                       : 'bg-[#F4F4F1] text-[#111111] hover:bg-white'
                   }`}
                 >
@@ -87,7 +87,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }}
             className="sap-orange-btn flex h-12 w-full items-center justify-center rounded-2xl whitespace-nowrap"
           >
-            <span className="sap-stroke-md text-white text-xl font-black">返回</span>
+            <span className="sap-orange-btn-label text-xl leading-none">返回</span>
           </button>
         </div>
       </div>

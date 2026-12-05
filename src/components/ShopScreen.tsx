@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Crown, Home, Menu, Settings, Snowflake, Sparkles, Trophy, X } from 'lucide-react';
+import { BookOpen, Crown, Home, Settings, Snowflake, Sparkles, Trophy } from 'lucide-react';
 import { ANIMAL_CATALOG, EQUIP_CATALOG, FOOD_CATALOG, formatAnimalSkillDesc } from '../data/animals';
 import { DESIGN_METRICS, GameModeId, LOGICAL_CANVAS, PreviewMode, VisualScaleConfig } from '../spec/goldenSpec';
 import {
@@ -108,7 +108,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   const [foodDrag, setFoodDrag] = useState<FoodDragState | null>(null);
   const [hoverTeamIdxForAim, setHoverTeamIdxForAim] = useState<number | null>(null);
   const [overlayModal, setOverlayModal] = useState<'none' | 'almanac' | 'rank' | 'settings' | 'naming'>('none');
-  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
 
   const isNative = previewMode === 'native';
@@ -473,8 +472,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         if (e.target === e.currentTarget) {
           setSelection({ kind: 'none' });
           clearAimingFeedback();
-          setMenuOpen(false);
-          setConfirmExit(false);
         }
       }}
     >
@@ -747,12 +744,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           { label: '八席排行', icon: Trophy, onClick: () => setOverlayModal('rank') },
           { label: '游戏设置', icon: Settings, onClick: () => setOverlayModal('settings') },
           {
-            label: '局内菜单',
-            icon: Menu,
-            onClick: () => {
-              setConfirmExit(false);
-              setMenuOpen((v) => !v);
-            },
+            label: '返回大厅',
+            icon: Home,
+            onClick: () => setConfirmExit(true),
           },
         ].map((btn) => {
           const Icon = btn.icon;
@@ -765,7 +759,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 sfx.play('click');
                 btn.onClick();
               }}
-              className="sap-icon-btn flex items-center justify-center rounded-[13px] text-[#111111]"
+              className="sap-icon-btn flex items-center justify-center rounded-[13px] text-[#632708]"
               style={{ width: `${metrics.hudTopRight.iconPx}px`, height: `${metrics.hudTopRight.iconPx}px` }}
             >
               <Icon className="h-6 w-6 stroke-[2.8]" />
@@ -774,65 +768,52 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         })}
       </div>
 
-      {/* Compact In-Shop Menu Popover with Safe Exit Confirmation */}
-      {menuOpen && (
+      {/* Direct Touch-Safe (>= 48px) Return-to-Home Confirmation Dialog (Cancel preserves current selection & shop progress) */}
+      {confirmExit && (
         <div
-          className={`sap-cream-panel animate-sap-pop absolute right-[1.6%] top-[11%] z-30 flex w-[230px] flex-col gap-2 rounded-2xl border-[3.5px] border-[#111111] p-3 ${
-            isNative ? 'shadow-[0_8px_0_rgba(17,17,17,0.28)]' : 'shadow-[0_0_0_3px_#FFFFFF]'
-          }`}
+          className="absolute inset-0 z-40 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'rgba(18, 42, 20, 0.36)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认返回大厅"
+          data-testid="shop-return-home-modal"
         >
-          <div className="flex items-center justify-between border-b-2 border-[#DFD2B8] pb-1.5">
-            <span className="text-xs font-black text-[#4A2F14]">{teamName}</span>
-            <button
-              type="button"
-              aria-label="关闭菜单"
-              onClick={() => setMenuOpen(false)}
-              className="rounded-md p-0.5 text-[#3B2611] hover:bg-[#EFE2C6]"
-            >
-              <X className="h-4 w-4 stroke-[3]" />
-            </button>
-          </div>
-          {!confirmExit ? (
-            <button
-              type="button"
-              onClick={() => {
-                sfx.play('click');
-                setConfirmExit(true);
-              }}
-              className="flex items-center justify-center gap-1.5 rounded-xl border-[2.5px] border-[#111111] bg-[#F4F4F1] py-2 text-sm font-black text-[#111111] hover:bg-white"
-            >
-              <Home className="h-4 w-4 stroke-[2.8]" />
-              返回大厅
-            </button>
-          ) : (
-            <div className="space-y-2 rounded-xl border-[2.5px] border-[#E53535] bg-[#FFF0EE] p-2.5 text-center">
-              <div className="text-xs font-black text-[#8B1A1A]">确认放弃本局并返回大厅？</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    sfx.play('click');
-                    setConfirmExit(false);
-                  }}
-                  className="rounded-lg border-2 border-[#111111] bg-[#F4F4F1] py-1 text-xs font-black text-[#111111]"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sfx.play('click');
-                    setMenuOpen(false);
-                    setConfirmExit(false);
-                    onReturnHome();
-                  }}
-                  className="rounded-lg border-2 border-[#111111] bg-[#E53535] py-1 text-xs font-black text-white"
-                >
-                  确认退出
-                </button>
-              </div>
+          <div
+            className={`sap-cream-panel animate-sap-pop flex w-[400px] flex-col items-center rounded-[26px] border-[4px] border-[#111111] p-6 text-center ${
+              isNative ? 'shadow-[0_10px_0_rgba(17,17,17,0.28)]' : 'shadow-[0_0_0_4px_#FFFFFF,0_12px_0_rgba(17,17,17,0.28)]'
+            }`}
+          >
+            <h2 className="text-2xl font-black text-[#26170B]">确认返回大厅？</h2>
+            <p className="sap-caption mt-2 text-sm font-bold text-[#5C452D]">
+              点击取消将保留当前选中状态与局内进度。
+            </p>
+            <div className="mt-5 grid w-full grid-cols-2 gap-3">
+              <button
+                type="button"
+                data-testid="shop-return-home-cancel"
+                onClick={() => {
+                  sfx.play('click');
+                  setConfirmExit(false);
+                }}
+                className="flex h-12 min-h-[48px] items-center justify-center rounded-2xl border-[3px] border-[#111111] bg-[#F4F4F1] text-base font-extrabold text-[#26170B] shadow-[inset_0_-3px_0_#D2D2CC] transition-transform hover:bg-white active:scale-95"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="shop-return-home-confirm"
+                onClick={() => {
+                  sfx.play('click');
+                  setConfirmExit(false);
+                  clearAimingFeedback();
+                  onReturnHome();
+                }}
+                className="sap-orange-btn flex h-12 min-h-[48px] items-center justify-center rounded-2xl px-4"
+              >
+                <span className="sap-orange-btn-label text-base leading-none">返回大厅</span>
+              </button>
             </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -1245,9 +1226,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           height: `${metrics.bottomLeftReroll.nh * 100}%`,
         }}
       >
-        <span className="sap-stroke-md text-white text-[34px] font-black">刷新</span>
+        <span className="sap-orange-btn-label text-[34px] leading-none">刷新</span>
         <svg viewBox="0 0 46 46" className="h-12 w-12 shrink-0" aria-hidden="true">
-          <rect x="3" y="3" width="40" height="40" rx="9" fill="#8C3806" />
+          <rect x="3" y="3" width="40" height="40" rx="9" fill="#632708" />
           <circle cx="15" cy="15" r="4.2" fill="#FF7C18" />
           <circle cx="31" cy="15" r="4.2" fill="#FF7C18" />
           <circle cx="15" cy="31" r="4.2" fill="#FF7C18" />
@@ -1356,9 +1337,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           height: `${metrics.bottomRightEndTurn.nh * 100}%`,
         }}
       >
-        <span className="sap-stroke-md text-white text-[34px] font-black">结束回合</span>
+        <span className="sap-orange-btn-label text-[34px] leading-none">结束回合</span>
         <svg viewBox="0 0 48 48" className="h-12 w-12 shrink-0" aria-hidden="true">
-          <g stroke="#8C3806" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round">
+          <g stroke="#632708" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round">
             <line x1="10" y1="8" x2="36" y2="34" />
             <line x1="38" y1="8" x2="12" y2="34" />
             <line x1="8" y1="30" x2="18" y2="40" />

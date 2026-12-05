@@ -56,24 +56,24 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
       : '双方同归于尽 · 生命无损';
 
   const cardShadow = isNative
-    ? 'shadow-[0_12px_0_rgba(17,17,17,0.3)]'
-    : 'shadow-[0_0_0_4px_#FFFFFF,0_14px_0_rgba(17,17,17,0.3)]';
+    ? 'shadow-[0_10px_0_rgba(17,17,17,0.22)]'
+    : 'shadow-[0_0_0_4px_#FFFFFF,0_12px_0_rgba(17,17,17,0.22)]';
   const ribbonShadow = isNative
-    ? 'shadow-[0_4px_0_rgba(17,17,17,0.28)]'
-    : 'shadow-[0_0_0_3px_#FFFFFF,0_5px_0_rgba(17,17,17,0.25)]';
+    ? 'shadow-[0_4px_0_rgba(17,17,17,0.22)]'
+    : 'shadow-[0_0_0_3px_#FFFFFF,0_5px_0_rgba(17,17,17,0.2)]';
 
-  const sunburstOpacity = isNative ? quantizeNativeAlpha(0.68) : 0.68;
+  const sunburstOpacity = isNative ? quantizeNativeAlpha(0.62) : 0.62;
 
   return (
     <div
       className="absolute inset-0 z-30 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(18, 36, 16, 0.44)' }}
+      style={{ backgroundColor: 'rgba(20, 48, 22, 0.28)' }}
       role="dialog"
       aria-modal="true"
       aria-label={`小局结算：${titleText}`}
     >
       <div
-        className={`sap-cream-panel animate-sap-pop relative flex flex-col items-center rounded-[28px] border-[4px] border-[#111111] px-6 pb-6 pt-9 ${cardShadow}`}
+        className={`animate-sap-pop relative flex flex-col items-center rounded-[28px] border-[4px] border-[#111111] bg-[#FFFCF3] px-6 pb-6 pt-10 text-[#26170B] ${cardShadow}`}
         style={{ width: `${Math.round(DESIGN_METRICS.settlement.card.nw * 1280)}px` }}
       >
         {/* Top Comic Ribbon Crest */}
@@ -87,13 +87,13 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
         </div>
 
         {/* Center Iconic Emblem (Trophy / Cracked Heart / Crossed Swords) */}
-        <div className="relative mt-3 mb-2 flex h-24 w-24 items-center justify-center">
+        <div className="relative mt-2 mb-2 flex h-24 w-24 items-center justify-center">
           <svg viewBox="0 0 120 120" className="absolute inset-0 h-full w-full" aria-hidden="true">
             <polygon
               points="60,4 72,30 100,18 88,46 116,60 88,74 100,102 72,90 60,116 48,90 20,102 32,74 4,60 32,46 20,18 48,30"
               fill={bannerAccent}
               stroke="#111111"
-              strokeWidth="3"
+              strokeWidth="2.8"
               opacity={sunburstOpacity}
             />
           </svg>
@@ -145,11 +145,11 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
         </div>
 
         {/* Delta callout (clean unstroked caption on bright cream — zero CJK clumping) */}
-        <p className="sap-caption mb-4 text-center font-black text-lg text-[#26170B]">{deltaText}</p>
+        <p className="sap-caption mb-4 text-center text-lg font-extrabold text-[#3B230B]">{deltaText}</p>
 
         {/* Graphical HUD Stat Row (Hourglass / Trophy / Heart) */}
-        <div className="mb-5 grid w-full grid-cols-3 gap-2.5">
-          <div className="sap-hud-badge flex items-center justify-center gap-2 rounded-2xl py-2.5 px-2">
+        <div className="mb-5 grid w-full grid-cols-3 gap-2.5 rounded-2xl border-2 border-[#EFE3C8] bg-[#FFF6DF] p-2.5">
+          <div className="sap-hud-badge flex items-center justify-center gap-2 rounded-2xl bg-white py-2.5 px-2">
             <svg viewBox="0 0 32 34" className="h-6 w-6 shrink-0" aria-hidden="true">
               <rect x="7" y="4" width="18" height="4" rx="1.5" fill="#7D4C25" stroke="#111111" strokeWidth="2.2" />
               <rect x="7" y="26" width="18" height="4" rx="1.5" fill="#7D4C25" stroke="#111111" strokeWidth="2.2" />
@@ -159,7 +159,7 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
             <span className="sap-stroke-num text-white text-2xl font-black tabular-nums">{roundNumber}</span>
           </div>
 
-          <div className="sap-hud-badge flex items-center justify-center gap-2 rounded-2xl py-2.5 px-2">
+          <div className="sap-hud-badge flex items-center justify-center gap-2 rounded-2xl bg-white py-2.5 px-2">
             <svg viewBox="0 0 34 34" className="h-6 w-6 shrink-0" aria-hidden="true">
               <path d="M9 6 H25 V15 C25 21, 21 23, 17 23 C13 23, 9 21, 9 15 Z" fill="#F8C22A" stroke="#111111" strokeWidth="2.6" />
               <rect x="14.5" y="23" width="5" height="4" fill="#D49412" stroke="#111111" strokeWidth="2" />
@@ -170,7 +170,7 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
             </span>
           </div>
 
-          <div className="sap-hud-badge flex items-center justify-center gap-2 rounded-2xl py-2.5 px-2">
+          <div className="sap-hud-badge flex items-center justify-center gap-2 rounded-2xl bg-white py-2.5 px-2">
             <svg viewBox="0 0 34 32" className="h-6 w-6 shrink-0" aria-hidden="true">
               <path
                 d="M17 29 C12 25, 3 19, 3 11 C3 6, 7.5 3, 12 4 C14.5 4.5, 16 6.2, 17 8 C18 6.2, 19.5 4.5, 22 4 C26.5 3, 31 6, 31 11 C31 19, 22 25, 17 29 Z"
@@ -197,9 +197,9 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => onSelectOutcome(opt.id)}
-                className={`rounded-xl border-[2.5px] border-[#111111] px-3 py-1 text-xs font-black transition-transform active:scale-95 whitespace-nowrap ${
+                className={`rounded-xl border-[2.5px] border-[#111111] px-3 py-1 text-xs font-extrabold transition-transform active:scale-95 whitespace-nowrap ${
                   outcome === opt.id
-                    ? 'bg-[#FF7C18] text-white'
+                    ? 'bg-[#FF7C18] text-[#632708]'
                     : 'bg-[#F4F4F1] text-[#111111] hover:bg-white'
                 }`}
               >
@@ -209,7 +209,7 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
           </div>
         )}
 
-        {/* Primary Action CTA Row: 回看战斗 + 下一轮 + 返回大厅 (with exit confirm) */}
+        {/* Primary Action CTA Row: 回看战斗 + 下一轮 + 返回大厅 (with >= 48px touch-safe confirmation) */}
         {!confirmExit ? (
           <div className="flex w-full items-center justify-center gap-2.5">
             {onReplay && (
@@ -220,7 +220,7 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
                   sfx.play('click');
                   onReplay();
                 }}
-                className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#F4F4F1] px-4 text-base font-black text-[#111111] shadow-[inset_0_-4px_0_#D2D2CC] transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
+                className="flex h-14 min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#FFFFFF] px-4 text-base font-extrabold text-[#26170B] shadow-[inset_0_-4px_0_#E2DDD0] transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
               >
                 <RotateCcw className="h-4 w-4 stroke-[2.8]" />
                 回看战斗
@@ -233,9 +233,9 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
                 sfx.play('click');
                 onContinue();
               }}
-              className="sap-orange-btn flex h-14 flex-1 items-center justify-center rounded-2xl px-6 whitespace-nowrap"
+              className="sap-orange-btn flex h-14 min-h-[48px] flex-1 items-center justify-center rounded-2xl px-6 whitespace-nowrap"
             >
-              <span className="sap-stroke-md text-white text-2xl font-black">下一轮</span>
+              <span className="sap-orange-btn-label text-2xl leading-none">下一轮</span>
             </button>
             {onReturnHome && (
               <button
@@ -245,7 +245,7 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
                   sfx.play('click');
                   setConfirmExit(true);
                 }}
-                className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#F4F4F1] px-4 text-base font-black text-[#111111] shadow-[inset_0_-4px_0_#D2D2CC] transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
+                className="flex h-14 min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#FFFFFF] px-4 text-base font-extrabold text-[#26170B] shadow-[inset_0_-4px_0_#E2DDD0] transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
               >
                 <Home className="h-4 w-4 stroke-[2.8]" />
                 大厅
@@ -253,26 +253,34 @@ export const SettlementOverlay: React.FC<SettlementOverlayProps> = ({
             )}
           </div>
         ) : (
-          <div className="flex w-full items-center justify-between gap-3 rounded-2xl border-[3px] border-[#E53535] bg-[#FFF0EE] px-4 py-3">
-            <span className="text-sm font-black text-[#8B1A1A]">确认离开本局并返回大厅？</span>
-            <div className="flex items-center gap-2">
+          <div
+            data-testid="settlement-return-home-confirm"
+            className="flex w-full flex-col gap-3 rounded-2xl border-[3px] border-[#E53535] bg-[#FFF5F3] p-4 text-center"
+          >
+            <span className="text-base font-black text-[#8B1A1A]">确认返回大厅？</span>
+            <div className="grid w-full grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setConfirmExit(false)}
-                className="rounded-xl border-2 border-[#111111] bg-[#F4F4F1] px-3 py-1.5 text-xs font-black text-[#111111]"
+                data-testid="settlement-confirm-cancel"
+                onClick={() => {
+                  sfx.play('click');
+                  setConfirmExit(false);
+                }}
+                className="flex h-12 min-h-[48px] items-center justify-center rounded-2xl border-[3px] border-[#111111] bg-[#FFFFFF] text-base font-extrabold text-[#26170B] shadow-[inset_0_-3px_0_#DED9CC] transition-transform hover:bg-[#FAF8F2] active:scale-95"
               >
                 取消
               </button>
               <button
                 type="button"
+                data-testid="settlement-confirm-exit"
                 onClick={() => {
                   sfx.play('click');
                   setConfirmExit(false);
                   onReturnHome?.();
                 }}
-                className="rounded-xl border-2 border-[#111111] bg-[#E53535] px-3 py-1.5 text-xs font-black text-white"
+                className="flex h-12 min-h-[48px] items-center justify-center rounded-2xl border-[3px] border-[#111111] bg-[#E53535] text-base font-extrabold text-white shadow-[inset_0_-3px_0_#A81E1E] transition-transform hover:bg-[#ef4444] active:scale-95"
               >
-                确认退出
+                确认返回
               </button>
             </div>
           </div>

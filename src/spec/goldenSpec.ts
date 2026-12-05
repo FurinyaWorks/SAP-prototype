@@ -216,6 +216,7 @@ export const DESIGN_METRICS = {
     btnSoloRoom: { nx: 0.5, ny: 0.658, nw: 0.265, nh: 0.078, anchor: 'center' as AnchorType },
     btnAlmanac: { nx: 0.43, ny: 0.758, nw: 0.126, nh: 0.074, anchor: 'center' as AnchorType },
     btnSettings: { nx: 0.57, ny: 0.758, nw: 0.126, nh: 0.074, anchor: 'center' as AnchorType },
+    btnExit: { nx: 0.5, ny: 0.855, nw: 0.18, nh: 0.07, anchor: 'center' as AnchorType },
     paradePetPx: 102,
     paradeRoadY: 548,
     paradeRoadHeight: 96,
@@ -429,6 +430,7 @@ export const NATIVE_CONSTRAINTS_SNAPSHOT = {
     star5: 100005,
     ring: 100006,
     softCircle: 106025,
+    skillGlowRadial: 106056,
     gradientBar: 106091,
     skyGradient: 106096,
     lightButtonPlate: 107370,
@@ -497,12 +499,12 @@ export const NATIVE_MAPPINGS: NativeMappingItem[] = [
   },
   {
     id: 'battle_fx_and_audio',
-    element: 'B 组冲击力演出 + 独立受击闪白层 + 双通道语义音频仲裁',
+    element: 'B 组冲击力演出 + 下层柔和径向技能光晕 (SkillGlow1/2 ≤2 并发) + 独立受击闪白层 + 双通道语义音频仲裁',
     tier: 'verified_native',
     migrationTag: 'PRODUCT_TARGET',
-    nativeAssetIds: [100004, 100005, 100006, 106025],
+    nativeAssetIds: [100004, 100005, 100006, 106025, 106056],
     reusedFrom: '严格保留全部 15 个跨页投喂复用节点 (SkillGlow/Impact/Proj/Dust/PlaybackIcons)',
-    note: '逐图元离散 alpha_step=32，逻辑抢占同步停止底层音频节点',
+    note: '去除 4px 黄色硬边框，改用宠物轻跳放大 + 下层柔和径向脉冲光晕（映射 SkillGlow1/2 106056/106025，并发 ≤2，不遮挡动物与攻血）；逐图元离散 alpha_step=32',
   },
   {
     id: 'pet_white_halo',
@@ -696,18 +698,19 @@ export function buildNativeBudgetLedger(opts: {
 
 export const MIGRATION_BOUNDARY = {
   PRODUCT_TARGET: [
-    '主菜单（单人竞技场 + 本地八席吃鸡 + 图鉴 + 极简设置，去千星奇域后缀）',
-    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、去矩形选中框、固定天幕单卡详情区与底部中央上下文操作区',
+    '主菜单（单人竞技场 + 本地八席吃鸡 + 图鉴 + 极简设置 + 退出游戏次级入口，去千星奇域后缀）',
+    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、右上角直达返回大厅图标+确认弹窗、去矩形选中框、固定天幕单卡详情区与底部中央上下文操作区',
     '商店单体投喂瞄准完整保留（5白圆十字准星+10抛物线圆点磁吸变深/1.14x缩放，全队/随机自动食物不显示，15跨页复用节点零重复建池）',
     'Flow & States 首次出战队伍命名（3前缀×3后缀两列三行共6选项9组合，保留生产确定性抽取、稳定ID与确认流程）',
-    '原版五键战斗控制栏视觉方向 + B 组战斗冲击力曲线 + 真实模式双侧 HUD（不编造未知敌方胜场/生命/昵称）',
-    '小局结算（回看/下一轮/返回大厅含退出确认）与整局4态终局结算（再来一局，无下一轮）',
-    '图鉴（106项分类结构、阶位与详情浏览）与八席排行（图形化排名/存活/淘汰）',
-    '极简正式设置（仅默认战斗倍速 1x/2x/3x 与关闭）',
+    '原版五键战斗控制栏视觉方向 + B 组战斗冲击力曲线 + 下层径向光晕 SkillGlow1/2(≤2并发) + 真实模式双侧 HUD（不编造未知敌方胜场/生命/昵称）',
+    '小局结算（清爽明快卡片、回看/下一轮/返回大厅含 >=48px 触控确认）与整局4态终局结算（再来一局，无下一轮）',
+    '图鉴（Steam 原版 1–6 阶骰子行标 + 横向紧凑大图标列 + 固定详情区，保留 5 类 106 项分类语义）与八席排行（图形化排名/存活/淘汰）',
+    '极简正式设置（仅默认战斗倍速 1x/2x/3x 与关闭）与普通橙色按钮深棕粗体 (#632708 700–800 无重描边)',
   ],
   UI_MOCK_ONLY: [
+    '主菜单「退出游戏」二次确认弹窗（浏览器环境仅展示退出确认反馈，不调用窗口关闭）',
     '商店轻量 Mock 经济、固定商店货池、单卡动态文案样本与轻量投喂/拖拽示意（生产沿用完整 Turtle Pack 规则与 ShopFront/Tooltip + 44层 PreviewPortrait）',
-    '图鉴代表性样本数据与翻页（生产接入完整 106 项数据：60宠+1树懒+7召唤+27食+11装）',
+    '图鉴代表性样本数据（生产接入完整 106 项数据：60宠+1树懒+7召唤+27食+11装）',
     '八席排行固定 8 席模拟数据（生产接入真实 1+7 AI 房间状态）',
     '五键控制栏中的 AUTOPLAY 轻量占位与菜单单步前进/后退（生产保留完整单步前进/后退/暂停/倍速/跳过/重播与 15 跨页节点恢复契约）',
     'Web Audio 占位合成音效（生产接入千星真实音频资产，保留双通道语义仲裁契约）',
@@ -801,8 +804,8 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
     typography: {
       colorSchemeLock: 'light only (prevents browser Auto Dark Mode HUD/dice inversion)',
       tiers: {
-        title: { fontPx: '36-82', strokePx: 3.6, letterSpacing: '0.04em' },
-        button: { fontPx: '18-34', strokePx: 2.4, letterSpacing: '0.04em' },
+        title: { fontPx: '36-82', fill: '#FFBF24', strokePx: 3.6, letterSpacing: '0.04em' },
+        button: { fontPx: '18-34', fill: '#632708', fontWeight: 800, strokePx: 0, textShadow: 'none', letterSpacing: '0.03em' },
         number: { fontPx: '18-28 (3-digit auto-scales 0.76x)', strokePx: 2.0, tabularNums: true },
         damagePopup: { fontPx: 54, strokePx: 5.5 },
         caption: { fontPx: '11-14', strokePx: 0, inkColor: '#26170B' },
@@ -826,6 +829,7 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
         btnSoloRoom: { ...toNativeRect(DESIGN_METRICS.home.btnSoloRoom.nx, DESIGN_METRICS.home.btnSoloRoom.ny, DESIGN_METRICS.home.btnSoloRoom.nw, DESIGN_METRICS.home.btnSoloRoom.nh, 'center'), zIndex: 20, hitbox: 'full_rect' },
         btnAlmanac: { ...toNativeRect(DESIGN_METRICS.home.btnAlmanac.nx, DESIGN_METRICS.home.btnAlmanac.ny, DESIGN_METRICS.home.btnAlmanac.nw, DESIGN_METRICS.home.btnAlmanac.nh, 'center'), zIndex: 20, hitbox: 'full_rect' },
         btnSettings: { ...toNativeRect(DESIGN_METRICS.home.btnSettings.nx, DESIGN_METRICS.home.btnSettings.ny, DESIGN_METRICS.home.btnSettings.nw, DESIGN_METRICS.home.btnSettings.nh, 'center'), zIndex: 20, hitbox: 'full_rect' },
+        btnExit: { ...toNativeRect(DESIGN_METRICS.home.btnExit.nx, DESIGN_METRICS.home.btnExit.ny, DESIGN_METRICS.home.btnExit.nw, DESIGN_METRICS.home.btnExit.nh, 'center'), zIndex: 20, hitbox: 'full_rect', migrationTag: 'UI_MOCK_ONLY' as MigrationTag },
       },
       shop: {
         teamSlots: DESIGN_METRICS.shop.teamSlotsX.map((nx, idx) => ({
