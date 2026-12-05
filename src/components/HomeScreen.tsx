@@ -248,10 +248,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <>
                 <h2 className="text-2xl font-black text-[#26170B]">确认退出游戏？</h2>
                 <p className="sap-caption mt-2 text-sm font-bold leading-relaxed text-[#5C452D]">
-                  退出后将结束当前游玩会话。
-                  <span className="mt-1 block text-xs text-[#8A6D4A]">
-                    原型预览仅展示退出确认反馈，不会关闭浏览器窗口
-                  </span>
+                  退出后将结束当前游戏会话。
                 </p>
                 <div className="mt-5 grid w-full grid-cols-2 gap-3">
                   <button
@@ -280,9 +277,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </>
             ) : (
               <>
-                <h2 className="text-2xl font-black text-[#26170B]">已确认退出游戏</h2>
+                <h2 className="text-2xl font-black text-[#26170B]">已退出游戏</h2>
                 <p className="sap-caption mt-2 text-sm font-bold leading-relaxed text-[#5C452D]">
-                  已收到退出指令（网页原型不关闭浏览器窗口，生产端将执行真实退出流程）。
+                  感谢游玩，随时可以重新开始。
                 </p>
                 <button
                   type="button"

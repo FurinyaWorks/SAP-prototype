@@ -243,8 +243,15 @@ export const DESIGN_METRICS = {
     bottomLeftReroll: { nx: 0.018, ny: 0.848, nw: 0.215, nh: 0.126, anchor: 'top_left' as AnchorType },
     bottomCenterContextZone: { nx: 0.5, ny: 0.911, nw: 0.44, nh: 0.118, anchor: 'center' as AnchorType },
     bottomRightEndTurn: { nx: 0.73, ny: 0.848, nw: 0.252, nh: 0.126, anchor: 'top_left' as AnchorType },
-    /** Fixed sky-band single-card detail panel: verified clear of HUD (x<=484, x>=1044) & upper road (y>=215) */
-    skillDetailCard: { nx: 0.59, ny: 0.135, nw: 0.4, nh: 0.22, anchor: 'center' as AnchorType },
+    /** Dynamic single-card detail tooltip: anchors above selected target with auto flip (left/right/below) & 1280x720 safe clamp, hides during drag */
+    skillDetailCard: {
+      anchorStrategy: 'dynamic_above_with_fallback' as const,
+      widthPx: 384,
+      heightPx: 124,
+      gapPx: 14,
+      safeBoundsPx: { left: 16, top: 86, right: 1264, bottom: 598 },
+      hideDuringDrag: true,
+    },
   },
   battle: {
     petBasePx: 114,
@@ -394,6 +401,159 @@ export function toNativeRect(
       height: Number((nh * LOGICAL_CANVAS.height).toFixed(2)),
     },
   };
+}
+
+export interface BoxRectPx {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type TooltipPlacementSide = 'above' | 'left' | 'right' | 'below';
+
+export interface ShopTooltipPlacement {
+  side: TooltipPlacementSide;
+  leftPx: number;
+  topPx: number;
+  widthPx: number;
+  heightPx: number;
+  rect: BoxRectPx;
+  clampedX: boolean;
+  clampedY: boolean;
+}
+
+/** Authoritative Top-Left & Top-Right Shop HUD exclusion rects in 1280x720 logical pixels. */
+export const SHOP_TOP_HUD_EXCLUSION_RECTS: readonly BoxRectPx[] = [
+  { left: 16, top: 12, right: 492, bottom: 76 },
+  { left: 1036, top: 12, right: 1268, bottom: 76 },
+];
+
+export function rectsOverlap(a: BoxRectPx, b: BoxRectPx): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+function overlapArea(a: BoxRectPx, b: BoxRectPx): number {
+  const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+  const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  return ox * oy;
+}
+
+/**
+ * Computes dynamic anchored placement for the single reusable Shop detail card (ShopFront/Tooltip + 44-layer PreviewPortrait).
+ * - Defaults directly above targetRect.
+ * - Automatically nudges or flips (left / right / below / cleared above) when space is insufficient or blocked by HUD / valid clickable hotzones.
+ * - Always clamps inside 1280x720 safeBoundsPx.
+ */
+export function computeShopTooltipPlacement(
+  targetRect: BoxRectPx,
+  avoidRects: readonly BoxRectPx[] = []
+): ShopTooltipPlacement {
+  const cfg = DESIGN_METRICS.shop.skillDetailCard;
+  const w = cfg.widthPx;
+  const h = cfg.heightPx;
+  const gap = cfg.gapPx;
+  const safe = cfg.safeBoundsPx;
+
+  const blockers: BoxRectPx[] = [targetRect, ...SHOP_TOP_HUD_EXCLUSION_RECTS, ...avoidRects];
+  const targetCx = (targetRect.left + targetRect.right) / 2;
+  const targetCy = (targetRect.top + targetRect.bottom) / 2;
+
+  const clampX = (rawLeft: number) => {
+    const clamped = Math.max(safe.left, Math.min(safe.right - w, rawLeft));
+    return { value: clamped, clamped: Math.abs(clamped - rawLeft) > 0.01 };
+  };
+  const clampY = (rawTop: number) => {
+    const clamped = Math.max(safe.top, Math.min(safe.bottom - h, rawTop));
+    return { value: clamped, clamped: Math.abs(clamped - rawTop) > 0.01 };
+  };
+
+  const makePlacement = (side: TooltipPlacementSide, rawLeft: number, rawTop: number): ShopTooltipPlacement => {
+    const x = clampX(rawLeft);
+    const y = clampY(rawTop);
+    return {
+      side,
+      leftPx: Number(x.value.toFixed(2)),
+      topPx: Number(y.value.toFixed(2)),
+      widthPx: w,
+      heightPx: h,
+      rect: { left: x.value, top: y.value, right: x.value + w, bottom: y.value + h },
+      clampedX: x.clamped,
+      clampedY: y.clamped,
+    };
+  };
+
+  const isClear = (p: ShopTooltipPlacement) => blockers.every((b) => !rectsOverlap(p.rect, b));
+
+  // 1. Default: directly above target
+  const aboveRawTop = targetRect.top - gap - h;
+  if (aboveRawTop >= safe.top) {
+    const aboveCentered = makePlacement('above', targetCx - w / 2, aboveRawTop);
+    if (isClear(aboveCentered)) return aboveCentered;
+
+    // If centered-above only collides with a side blocker (e.g. shop food adjacent to team slot 4), nudge horizontally clear while staying above
+    const hitBlockers = blockers.filter((b) => rectsOverlap(aboveCentered.rect, b));
+    for (const hb of hitBlockers) {
+      const nudgedRight = makePlacement('above', hb.right + 12, aboveRawTop);
+      if (isClear(nudgedRight)) return nudgedRight;
+      const nudgedLeft = makePlacement('above', hb.left - 12 - w, aboveRawTop);
+      if (isClear(nudgedLeft)) return nudgedLeft;
+    }
+  }
+
+  // 2. Flip left
+  const leftRawLeft = targetRect.left - gap - w;
+  if (leftRawLeft >= safe.left) {
+    const leftCandidate = makePlacement('left', leftRawLeft, targetCy - h / 2);
+    if (isClear(leftCandidate)) return leftCandidate;
+  }
+
+  // 3. Flip right
+  const rightRawLeft = targetRect.right + gap;
+  if (rightRawLeft + w <= safe.right) {
+    const rightCandidate = makePlacement('right', rightRawLeft, targetCy - h / 2);
+    if (isClear(rightCandidate)) return rightCandidate;
+  }
+
+  // 4. Flip below
+  const belowRawTop = targetRect.bottom + gap;
+  if (belowRawTop + h <= safe.bottom) {
+    const belowCandidate = makePlacement('below', targetCx - w / 2, belowRawTop);
+    if (isClear(belowCandidate)) return belowCandidate;
+  }
+
+  // 5. Cleared-above fallback (e.g., lower-road shop pet lifts cleanly above upper-road clickable team slots, staying above target X)
+  if (aboveRawTop >= safe.top) {
+    const initialAbove = makePlacement('above', targetCx - w / 2, aboveRawTop);
+    const hitBlockers = blockers.filter((b) => rectsOverlap(initialAbove.rect, b));
+    if (hitBlockers.length > 0) {
+      const minBlockerTop = Math.min(...hitBlockers.map((b) => b.top));
+      const clearedTop = minBlockerTop - gap - h;
+      if (clearedTop >= safe.top) {
+        const clearedAbove = makePlacement('above', targetCx - w / 2, clearedTop);
+        if (isClear(clearedAbove)) return clearedAbove;
+      }
+    }
+  }
+
+  // 6. Final clamped fallback with minimum blocker overlap (never overlaps target if avoidable)
+  const fallbackPool: ShopTooltipPlacement[] = [
+    makePlacement('above', targetCx - w / 2, targetRect.top - gap - h),
+    makePlacement('right', targetRect.right + gap, targetCy - h / 2),
+    makePlacement('left', targetRect.left - gap - w, targetCy - h / 2),
+    makePlacement('below', targetCx - w / 2, targetRect.bottom + gap),
+  ];
+
+  fallbackPool.sort((a, b) => {
+    const aTargetHit = overlapArea(a.rect, targetRect) > 0 ? 1 : 0;
+    const bTargetHit = overlapArea(b.rect, targetRect) > 0 ? 1 : 0;
+    if (aTargetHit !== bTargetHit) return aTargetHit - bTargetHit;
+    const aArea = blockers.reduce((acc, blk) => acc + overlapArea(a.rect, blk), 0);
+    const bArea = blockers.reduce((acc, blk) => acc + overlapArea(b.rect, blk), 0);
+    return aArea - bArea;
+  });
+
+  return fallbackPool[0];
 }
 
 /**
@@ -568,7 +728,7 @@ export const PRODUCTION_PRESERVATION_CHECKLIST: ProductionPreservationItem[] = [
     mustPreserve:
       '复用生产已有 ShopFront/Tooltip、tip.preview、独立 44 层 PreviewPortrait 及图鉴预览共享能力；保留动态技能数值、触发语义、装备效果、召唤实体、特殊动物技能与实际价格，严禁将原型固定文案写死为生产业务数据。',
     prototypeScope:
-      '固定天幕区详情卡验证长技能说明、满编与装备预览不遮挡跑道、HUD、合法点击热区与投喂操作。',
+      '全局唯一 1 套单卡详情容器动态贴身锚定在目标正上方（空间不足或遇避让区自动就近翻转左/右/下并在 1280×720 安全区内 Clamp），开始拖拽投喂或换位时立即隐藏，不遮挡 HUD、目标本体与合法点击热区。',
   },
   {
     id: 'battle_5key_and_restore',
@@ -699,20 +859,20 @@ export function buildNativeBudgetLedger(opts: {
 export const MIGRATION_BOUNDARY = {
   PRODUCT_TARGET: [
     '主菜单（单人竞技场 + 本地八席吃鸡 + 图鉴 + 极简设置 + 退出游戏次级入口，去千星奇域后缀）',
-    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、右上角直达返回大厅图标+确认弹窗、去矩形选中框、固定天幕单卡详情区与底部中央上下文操作区',
-    '商店单体投喂瞄准完整保留（5白圆十字准星+10抛物线圆点磁吸变深/1.14x缩放，全队/随机自动食物不显示，15跨页复用节点零重复建池）',
+    '商店双自然土路（最多5宠+2食+奖励位）、浅色HUD、右上角直达返回大厅图标+确认弹窗、去矩形选中框、单卡详情动态贴身锚定（自动翻转+安全区Clamp+拖拽隐藏）与底部中央上下文操作区',
+    '商店单体投喂瞄准完整保留（单击保持选中点击投喂/直接拖拽投喂，单体食物底部仅留冻结/解冻，5白圆十字准星+10抛物线圆点磁吸变深/1.14x缩放，全队/随机自动食物不显示，15跨页复用节点零重复建池）',
     'Flow & States 首次出战队伍命名（3前缀×3后缀两列三行共6选项9组合，保留生产确定性抽取、稳定ID与确认流程）',
-    '原版五键战斗控制栏视觉方向 + B 组战斗冲击力曲线 + 下层径向光晕 SkillGlow1/2(≤2并发) + 真实模式双侧 HUD（不编造未知敌方胜场/生命/昵称）',
+    '原版五键战斗控制栏视觉方向 + 右上角精简菜单（仅重播战斗与返回大厅，打开退出确认自动暂停并在取消后恢复原播放态）+ B 组战斗冲击力曲线 + 下层径向光晕 SkillGlow1/2(≤2并发) + 真实模式双侧 HUD',
     '小局结算（清爽明快卡片、回看/下一轮/返回大厅含 >=48px 触控确认）与整局4态终局结算（再来一局，无下一轮）',
     '图鉴（Steam 原版 1–6 阶骰子行标 + 横向紧凑大图标列 + 固定详情区，保留 5 类 106 项分类语义）与八席排行（图形化排名/存活/淘汰）',
     '极简正式设置（仅默认战斗倍速 1x/2x/3x 与关闭）与普通橙色按钮深棕粗体 (#632708 700–800 无重描边)',
   ],
   UI_MOCK_ONLY: [
-    '主菜单「退出游戏」二次确认弹窗（浏览器环境仅展示退出确认反馈，不调用窗口关闭）',
+    '主菜单「退出游戏」二次确认弹窗（游戏内仅展示自然确认文案，浏览器环境以轻量 Mock 反馈结束，不调用窗口关闭）',
     '商店轻量 Mock 经济、固定商店货池、单卡动态文案样本与轻量投喂/拖拽示意（生产沿用完整 Turtle Pack 规则与 ShopFront/Tooltip + 44层 PreviewPortrait）',
     '图鉴代表性样本数据（生产接入完整 106 项数据：60宠+1树懒+7召唤+27食+11装）',
     '八席排行固定 8 席模拟数据（生产接入真实 1+7 AI 房间状态）',
-    '五键控制栏中的 AUTOPLAY 轻量占位与菜单单步前进/后退（生产保留完整单步前进/后退/暂停/倍速/跳过/重播与 15 跨页节点恢复契约）',
+    '五键控制栏中的 AUTOPLAY 轻量占位（生产保留完整单步前进/后退/暂停/倍速/跳过/重播与 15 跨页节点恢复契约）',
     'Web Audio 占位合成音效（生产接入千星真实音频资产，保留双通道语义仲裁契约）',
   ],
   PROTOTYPE_ONLY: [
@@ -850,7 +1010,16 @@ export function buildGoldenSpec(ctx: GoldenSpecContext) {
         bottomLeftReroll: { ...toNativeRect(DESIGN_METRICS.shop.bottomLeftReroll.nx, DESIGN_METRICS.shop.bottomLeftReroll.ny, DESIGN_METRICS.shop.bottomLeftReroll.nw, DESIGN_METRICS.shop.bottomLeftReroll.nh, 'top_left'), zIndex: 20, hitbox: 'full_rect' },
         bottomCenterContextZone: { ...toNativeRect(DESIGN_METRICS.shop.bottomCenterContextZone.nx, DESIGN_METRICS.shop.bottomCenterContextZone.ny, DESIGN_METRICS.shop.bottomCenterContextZone.nw, DESIGN_METRICS.shop.bottomCenterContextZone.nh, 'center'), zIndex: 20, hitbox: 'contextual_buttons' },
         bottomRightEndTurn: { ...toNativeRect(DESIGN_METRICS.shop.bottomRightEndTurn.nx, DESIGN_METRICS.shop.bottomRightEndTurn.ny, DESIGN_METRICS.shop.bottomRightEndTurn.nw, DESIGN_METRICS.shop.bottomRightEndTurn.nh, 'top_left'), zIndex: 20, hitbox: 'full_rect' },
-        skillDetailCard: { ...toNativeRect(DESIGN_METRICS.shop.skillDetailCard.nx, DESIGN_METRICS.shop.skillDetailCard.ny, DESIGN_METRICS.shop.skillDetailCard.nw, DESIGN_METRICS.shop.skillDetailCard.nh, 'center'), zIndex: 18, hitbox: 'pointer_events_none' },
+        skillDetailCard: {
+          anchorStrategy: DESIGN_METRICS.shop.skillDetailCard.anchorStrategy,
+          widthPx: DESIGN_METRICS.shop.skillDetailCard.widthPx,
+          heightPx: DESIGN_METRICS.shop.skillDetailCard.heightPx,
+          gapPx: DESIGN_METRICS.shop.skillDetailCard.gapPx,
+          safeBoundsPx: DESIGN_METRICS.shop.skillDetailCard.safeBoundsPx,
+          hideDuringDrag: DESIGN_METRICS.shop.skillDetailCard.hideDuringDrag,
+          zIndex: 25,
+          hitbox: 'pointer_events_none',
+        },
       },
       battle: {
         controlBar5Key: {

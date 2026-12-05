@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Crown, Home, Settings, Snowflake, Sparkles, Trophy } from 'lucide-react';
 import { ANIMAL_CATALOG, EQUIP_CATALOG, FOOD_CATALOG, formatAnimalSkillDesc } from '../data/animals';
-import { DESIGN_METRICS, GameModeId, LOGICAL_CANVAS, PreviewMode, VisualScaleConfig } from '../spec/goldenSpec';
+import {
+  BoxRectPx,
+  computeShopTooltipPlacement,
+  DESIGN_METRICS,
+  GameModeId,
+  LOGICAL_CANVAS,
+  PreviewMode,
+  VisualScaleConfig,
+} from '../spec/goldenSpec';
 import {
   buyShopFood,
   buyShopPet,
@@ -35,6 +43,7 @@ type DragPayload =
 
 interface FoodDragState {
   foodIndex: number;
+  wasSelectedBeforeDown: boolean;
   startClientX: number;
   startClientY: number;
   originX: number;
@@ -215,11 +224,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         return;
       }
 
-      // Click (no drag): toggle food selection
+      // Non-drag click: keep selected if newly clicked; deselect ONLY if already selected before pointerdown!
       sfx.play('click');
-      setSelection((prev) =>
-        prev.kind === 'shop_food' && prev.index === fIdx ? { kind: 'none' } : { kind: 'shop_food', index: fIdx }
-      );
+      if (foodDrag.wasSelectedBeforeDown) {
+        setSelection({ kind: 'none' });
+      } else {
+        setSelection({ kind: 'shop_food', index: fIdx });
+      }
     };
 
     const handleCancel = () => {
@@ -462,7 +473,53 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     return computeParabolicDots(foodDrag.originX, foodDrag.originY, endX, endY, PARABOLIC_DOT_COUNT);
   })();
 
-  const detailRect = metrics.skillDetailCard;
+  const isDraggingAnything = dragPayload !== null || Boolean(foodDrag?.isDragging);
+
+  const tooltipPlacement = (() => {
+    if (isDraggingAnything || selection.kind === 'none') return null;
+
+    const makeTeamRect = (idx: number): BoxRectPx => {
+      const cx = metrics.teamSlotsX[idx] * LOGICAL_CANVAS.width;
+      const cy = metrics.teamSlotsY * LOGICAL_CANVAS.height;
+      return { left: cx - petPx / 2, top: cy - petPx / 2 - 24, right: cx + petPx / 2, bottom: cy + petPx / 2 + 12 };
+    };
+    const makeShopPetRect = (idx: number): BoxRectPx => {
+      const cx = metrics.shopPetSlotsX[idx] * LOGICAL_CANVAS.width;
+      const cy = metrics.shopRowY * LOGICAL_CANVAS.height;
+      return { left: cx - petPx / 2, top: cy - petPx / 2 - 20, right: cx + petPx / 2, bottom: cy + petPx / 2 + 12 };
+    };
+    const makeShopFoodRect = (idx: number): BoxRectPx => {
+      const cx = metrics.shopFoodSlotsX[idx] * LOGICAL_CANVAS.width;
+      const cy = metrics.shopRowY * LOGICAL_CANVAS.height;
+      return { left: cx - foodPx / 2, top: cy - foodPx / 2 - 20, right: cx + foodPx / 2, bottom: cy + foodPx / 2 + 4 };
+    };
+    const makeRewardRect = (): BoxRectPx => {
+      const cx = metrics.shopRewardSlotX * LOGICAL_CANVAS.width;
+      const cy = metrics.shopRowY * LOGICAL_CANVAS.height;
+      return { left: cx - petPx / 2, top: cy - petPx / 2 - 24, right: cx + petPx / 2, bottom: cy + petPx / 2 + 12 };
+    };
+
+    const allTeamRects = metrics.teamSlotsX.map((_, i) => makeTeamRect(i));
+    const allShopRects: BoxRectPx[] = [
+      ...metrics.shopPetSlotsX.map((_, i) => makeShopPetRect(i)),
+      ...metrics.shopFoodSlotsX.map((_, i) => makeShopFoodRect(i)),
+      ...(shopState.rewardSlot ? [makeRewardRect()] : []),
+    ];
+
+    let targetRect: BoxRectPx | null = null;
+    if (selection.kind === 'team' && selectedTeamPet) {
+      targetRect = makeTeamRect(selection.index);
+    } else if (selection.kind === 'shop_pet' && selectedShopPet) {
+      targetRect = makeShopPetRect(selection.index);
+    } else if (selection.kind === 'shop_food' && selectedShopFood) {
+      targetRect = makeShopFoodRect(selection.index);
+    } else if (selection.kind === 'reward' && selectedReward) {
+      targetRect = makeRewardRect();
+    }
+
+    if (!targetRect) return null;
+    return computeShopTooltipPlacement(targetRect, [...allTeamRects, ...allShopRects]);
+  })();
 
   return (
     <div
@@ -581,20 +638,19 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       </div>
 
-      {/* FIXED SKY-BAND SINGLE-CARD SKILL DETAIL PANEL (pointer-events-none; verified clear of HUD, roads & feeding drag) */}
-      {(selectedTeamPet || selectedShopPet || selectedShopFood || selectedReward) && (
+      {/* DYNAMIC ANCHORED SINGLE-CARD SKILL DETAIL TOOLTIP (reuses single ShopFront/Tooltip + 44-layer PreviewPortrait; hides during drag) */}
+      {tooltipPlacement && (selectedTeamPet || selectedShopPet || selectedShopFood || selectedReward) && (
         <div
           data-testid="shop-skill-detail-card"
-          className={`sap-cream-panel animate-sap-pop pointer-events-none absolute z-20 flex items-center gap-3.5 rounded-[20px] border-[3.5px] border-[#111111] px-4 py-2.5 ${
+          data-tooltip-side={tooltipPlacement.side}
+          className={`sap-cream-panel animate-sap-pop pointer-events-none absolute z-30 flex items-center gap-3 rounded-[20px] border-[3.5px] border-[#111111] px-3.5 py-2 ${
             isNative ? 'shadow-[0_6px_0_rgba(17,17,17,0.22)]' : 'shadow-[0_0_0_3px_#FFFFFF,0_7px_0_rgba(17,17,17,0.22)]'
           }`}
           style={{
-            left: `${detailRect.nx * 100}%`,
-            top: `${detailRect.ny * 100}%`,
-            width: `${detailRect.nw * 100}%`,
-            minHeight: `${Math.round(detailRect.nh * LOGICAL_CANVAS.height * 0.72)}px`,
-            maxHeight: `${Math.round(detailRect.nh * LOGICAL_CANVAS.height)}px`,
-            transform: 'translate(-50%, -50%)',
+            left: `${(tooltipPlacement.leftPx / LOGICAL_CANVAS.width) * 100}%`,
+            top: `${(tooltipPlacement.topPx / LOGICAL_CANVAS.height) * 100}%`,
+            width: `${(tooltipPlacement.widthPx / LOGICAL_CANVAS.width) * 100}%`,
+            height: `${(tooltipPlacement.heightPx / LOGICAL_CANVAS.height) * 100}%`,
           }}
         >
           {/* Portrait Preview Slot (production reuses 44-layer PreviewPortrait / ShopFront Tooltip) */}
@@ -1076,11 +1132,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     if (e.button !== 0) return;
                     if (!isSingleTargetAffordable) return;
                     e.preventDefault();
+                    const wasSelectedBeforeDown = isSelected;
                     const originX = nx * LOGICAL_CANVAS.width;
                     const originY = metrics.shopRowY * LOGICAL_CANVAS.height;
                     setSelection({ kind: 'shop_food', index: idx });
                     setFoodDrag({
                       foodIndex: idx,
+                      wasSelectedBeforeDown,
                       startClientX: e.clientX,
                       startClientY: e.clientY,
                       originX,
@@ -1286,18 +1344,21 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 
           {selectedShopFood && selection.kind === 'shop_food' && (
             <>
+              {FOOD_CATALOG[selectedShopFood.foodId].targetMode === 'auto_all' && (
+                <button
+                  type="button"
+                  data-testid="shop-food-use-all-btn"
+                  onClick={() => handleBuySelectedFood(selection.index)}
+                  className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#46A826] px-6 shadow-[inset_0_-4px_0_#2C7514] transition-transform hover:scale-[1.03] active:scale-95 whitespace-nowrap"
+                >
+                  <span className="sap-stroke-md text-white text-xl font-black">
+                    使用 {FOOD_CATALOG[selectedShopFood.foodId].name} ({selectedShopFood.cost}金币)
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => handleBuySelectedFood(selection.index)}
-                className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#46A826] px-6 shadow-[inset_0_-4px_0_#2C7514] transition-transform hover:scale-[1.03] active:scale-95 whitespace-nowrap"
-              >
-                <span className="sap-stroke-md text-white text-xl font-black">
-                  {FOOD_CATALOG[selectedShopFood.foodId].targetMode === 'auto_all' ? '使用' : '投喂'}{' '}
-                  {FOOD_CATALOG[selectedShopFood.foodId].name} ({selectedShopFood.cost}金币)
-                </span>
-              </button>
-              <button
-                type="button"
+                data-testid="shop-food-freeze-btn"
                 onClick={() => handleToggleFreeze('food', selection.index)}
                 className="flex h-14 items-center justify-center gap-1.5 rounded-2xl border-[3.5px] border-[#111111] bg-[#3DAEE8] px-5 shadow-[inset_0_-4px_0_#207CB0] transition-transform hover:scale-[1.03] active:scale-95 whitespace-nowrap"
               >

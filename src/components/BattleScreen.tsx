@@ -108,6 +108,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
   const lastVisualCommitTsRef = useRef<number>(0);
   const dropIdxRef = useRef<number>(0);
 
+  const pausedBeforeExitConfirmRef = useRef<boolean | null>(null);
+
   // Reset timeline ONLY when compiled timeline or explicit replayNonce changes
   useEffect(() => {
     sfx.stopAll();
@@ -116,6 +118,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     lastVisualCommitTsRef.current = 0;
     dropIdxRef.current = 0;
     firedSfxRef.current.clear();
+    pausedBeforeExitConfirmRef.current = null;
     setPaused(false);
     setMenuOpen(false);
     setConfirmExit(false);
@@ -220,8 +223,29 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const handleSkipBattle = () => {
     sfx.stopAll();
+    pausedBeforeExitConfirmRef.current = null;
+    setConfirmExit(false);
     setMenuOpen(false);
     jumpToTime(timeline.totalDurationMs, false);
+  };
+
+  const openExitConfirmWithPause = () => {
+    if (pausedBeforeExitConfirmRef.current === null) {
+      pausedBeforeExitConfirmRef.current = pausedRef.current;
+    }
+    pausedRef.current = true;
+    setPaused(true);
+    setConfirmExit(true);
+  };
+
+  const cancelExitConfirmAndRestorePause = () => {
+    setConfirmExit(false);
+    if (pausedBeforeExitConfirmRef.current !== null) {
+      const prevPaused = pausedBeforeExitConfirmRef.current;
+      pausedBeforeExitConfirmRef.current = null;
+      pausedRef.current = prevPaused;
+      setPaused(prevPaused);
+    }
   };
 
   const frame = useMemo(
@@ -735,10 +759,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       <button
         type="button"
         aria-label="战斗菜单"
+        data-testid="battle-menu-btn"
         onClick={() => {
           sfx.play('click');
-          setConfirmExit(false);
-          setMenuOpen((v) => !v);
+          if (menuOpen) {
+            cancelExitConfirmAndRestorePause();
+            setMenuOpen(false);
+          } else {
+            setMenuOpen(true);
+          }
         }}
         className="sap-icon-btn absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[13px] text-[#632708]"
         style={{
@@ -751,95 +780,72 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         <Menu className="h-6 w-6 stroke-[3]" />
       </button>
 
-      {/* Official Compact Battle Menu Popover (Preserves step forward/back, replay, skip, safe return home) */}
+      {/* Streamlined Battle Menu Popover (Only Replay & Return Home >=48px; duplicates removed in favor of 5-key bar) */}
       {menuOpen && (
         <div
-          className={`sap-cream-panel animate-sap-pop absolute right-[1.8%] top-[12.5%] z-30 flex w-64 flex-col gap-2 rounded-2xl border-[3.5px] border-[#111111] p-3 ${
+          data-testid="battle-menu-popover"
+          className={`sap-cream-panel animate-sap-pop absolute right-[1.8%] top-[12.5%] z-30 flex w-64 flex-col gap-2.5 rounded-2xl border-[3.5px] border-[#111111] p-3 ${
             isNative ? 'shadow-[0_8px_0_rgba(17,17,17,0.28)]' : 'shadow-[0_0_0_3px_#FFFFFF]'
           }`}
         >
           <button
             type="button"
-            onClick={handleSkipBattle}
-            className="flex items-center justify-center gap-1.5 rounded-xl border-[2.5px] border-[#111111] bg-[#FF7C18] py-2 text-sm font-extrabold text-[#632708] hover:bg-[#ff8a2e]"
-          >
-            <SkipForward className="h-4 w-4 stroke-[2.8]" />
-            跳过战斗
-          </button>
-
-          <button
-            type="button"
+            data-testid="battle-menu-replay"
             onClick={() => {
               sfx.play('click');
+              pausedBeforeExitConfirmRef.current = null;
+              setConfirmExit(false);
               setMenuOpen(false);
               onReplay();
             }}
-            className="flex items-center justify-center gap-1.5 rounded-xl border-[2.5px] border-[#111111] bg-[#46A826] py-2 text-sm font-black text-white"
+            className="flex h-12 min-h-[48px] items-center justify-center gap-2 rounded-xl border-[2.5px] border-[#111111] bg-[#46A826] text-base font-extrabold text-white shadow-[inset_0_-3px_0_#2C7514] transition-transform hover:brightness-105 active:scale-95"
           >
             <RotateCcw className="h-4 w-4 stroke-[2.8]" />
             重播战斗
           </button>
 
-          {/* Single-step controls preserved alongside 5-key bar */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                sfx.play('click');
-                handleStepPhase(-1);
-              }}
-              className="flex items-center justify-center gap-1 rounded-xl border-[2.5px] border-[#111111] bg-[#F4F4F1] py-1.5 text-xs font-black text-[#111111] hover:bg-white"
-            >
-              <SkipBack className="h-3.5 w-3.5 stroke-[2.8]" />
-              单步后退
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                sfx.play('click');
-                handleStepPhase(1);
-              }}
-              className="flex items-center justify-center gap-1 rounded-xl border-[2.5px] border-[#111111] bg-[#F4F4F1] py-1.5 text-xs font-black text-[#111111] hover:bg-white"
-            >
-              单步前进
-              <SkipForward className="h-3.5 w-3.5 stroke-[2.8]" />
-            </button>
-          </div>
-
-          <div className="my-0.5 h-[2px] bg-[#DFD2B8]" />
-
           {!confirmExit ? (
             <button
               type="button"
+              data-testid="battle-menu-home"
               onClick={() => {
                 sfx.play('click');
-                setConfirmExit(true);
+                openExitConfirmWithPause();
               }}
-              className="flex items-center justify-center gap-1.5 rounded-xl border-[2.5px] border-[#111111] bg-[#F4F4F1] py-1.5 text-xs font-black text-[#111111] hover:bg-white"
+              className="flex h-12 min-h-[48px] items-center justify-center gap-2 rounded-xl border-[2.5px] border-[#111111] bg-[#F4F4F1] text-base font-extrabold text-[#26170B] shadow-[inset_0_-3px_0_#D2D2CC] transition-transform hover:bg-white active:scale-95"
             >
-              <Home className="h-3.5 w-3.5 stroke-[2.8]" />
+              <Home className="h-4 w-4 stroke-[2.8]" />
               返回大厅
             </button>
           ) : (
-            <div className="space-y-2 rounded-xl border-2 border-[#E53535] bg-[#FFF0EE] p-2.5 text-center">
-              <div className="text-xs font-black text-[#8B1A1A]">确认返回大厅？</div>
+            <div
+              data-testid="battle-exit-confirm-box"
+              className="space-y-2.5 rounded-xl border-2 border-[#E53535] bg-[#FFF0EE] p-3 text-center"
+            >
+              <div className="text-sm font-black text-[#8B1A1A]">确认返回大厅？</div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmExit(false)}
-                  className="flex h-12 min-h-[48px] items-center justify-center rounded-xl border-2 border-[#111111] bg-[#F4F4F1] text-sm font-extrabold text-[#26170B]"
+                  data-testid="battle-exit-cancel"
+                  onClick={() => {
+                    sfx.play('click');
+                    cancelExitConfirmAndRestorePause();
+                  }}
+                  className="flex h-12 min-h-[48px] items-center justify-center rounded-xl border-2 border-[#111111] bg-[#F4F4F1] text-sm font-extrabold text-[#26170B] shadow-[inset_0_-2px_0_#D2D2CC] active:scale-95"
                 >
                   取消
                 </button>
                 <button
                   type="button"
+                  data-testid="battle-exit-confirm"
                   onClick={() => {
                     sfx.play('click');
+                    pausedBeforeExitConfirmRef.current = null;
                     setMenuOpen(false);
                     setConfirmExit(false);
                     onReturnHome();
                   }}
-                  className="flex h-12 min-h-[48px] items-center justify-center rounded-xl border-2 border-[#111111] bg-[#E53535] text-sm font-extrabold text-white"
+                  className="flex h-12 min-h-[48px] items-center justify-center rounded-xl border-2 border-[#111111] bg-[#E53535] text-sm font-extrabold text-white shadow-[inset_0_-2px_0_#A81E1E] active:scale-95"
                 >
                   确认返回
                 </button>
